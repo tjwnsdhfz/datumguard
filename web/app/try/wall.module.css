@@ -1,0 +1,41 @@
+.page { min-height:100vh; background:#f6f6f0; color:#132f33; word-break:keep-all; overflow-wrap:anywhere; }
+.wrap { width:min(1100px,92%); margin:auto; }
+.top { display:flex; align-items:center; gap:22px; border-bottom:1px solid #adbdb9; padding:18px 0; font-size:14px; font-weight:700; }
+.brand { font-size:22px; margin-right:auto; letter-spacing:-.045em; }
+.top button { color:inherit; border:1px solid #a0b1ac; padding:6px 12px; border-radius:6px; background:transparent; }
+.intro { margin:clamp(24px,4vw,56px) 0 26px; }
+.intro span, .panel h2 span, .drawing, .result code { font-family:"DM Mono",monospace; }
+.intro span { font-size:13px; color:#23675e; }
+.intro h1 { font-size:clamp(30px,4.4vw,58px); line-height:1.2; letter-spacing:-.055em; margin:12px 0 14px; }
+.intro p, .bottom p { font-size:16px; line-height:1.7; color:#395250; margin:6px 0; }
+.intro small { font-size:14px; color:#41605b; }
+.pair, .bottom { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }
+.panel { background:#fff; border:1px solid #cbd4d0; overflow:hidden; border-radius:12px; }
+.panel h2, .bottom h2 { margin:0; font-size:20px; letter-spacing:-.035em; }
+.panel h2 { padding:18px 22px; }
+.panel h2 span { font-size:15px; margin-right:14px; color:#426260; }
+.drawing { width:100%; display:block; background:#11272c; }
+.controls { padding:20px 22px 14px; }
+.controls button { width:100%; min-height:48px; font-weight:700; background:#086657; border:0; color:#fff; border-radius:6px; }
+.controls button:enabled:hover { background:#034a40; }
+.controls button:disabled { background:#526662; cursor:wait; }
+.result { margin-top:12px; color:#4b615d; min-height:48px; font-size:14px; line-height:1.7; }
+.result strong { display:block; }
+.result[data-state="blocked"], .result[data-state="error"] { color:#a13814; }
+.result[data-state="passed"] { color:#056052; }
+.bottom { margin:32px 0; }
+.bottom>div { border-top:1px solid #a9bab6; padding:20px 0 0; }
+.bottom p { max-width:48ch; font-size:15px; }
+.bottom a, .result a, .page footer a { display:inline-block; text-decoration:underline; text-underline-offset:3px; }
+.bottom a { margin:9px 24px 0 0; font-weight:700; font-size:14px; }
+.page a:hover { color:#057160; }
+.page footer { padding:16px 0 36px; font-size:13px; line-height:1.8; color:#4c625d; }
+.page :focus-visible { outline:3px solid #cb5e16; outline-offset:3px; }
+@media(max-width:740px) {
+  .pair,.bottom { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .intro p { font-size:15px; }
+  .top { gap:14px; }
+  .controls { padding:14px 16px 12px; }
+  .panel h2 { padding:14px 16px; }
+  .result { min-height:26px; }
+}

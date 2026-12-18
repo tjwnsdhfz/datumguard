@@ -1,5 +1,18 @@
 # DatumGuard
 
+**[Try a 300 mm wall gap in your browser →](https://datumguard-tjwnsdhfz.vercel.app/try)** · [벽이 끊긴 평면도 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try) · [MCP quickstart](docs/quality/agent-workflow-2026-12-18.md) · [Glama](https://glama.ai/mcp/servers/tjwnsdhfz/datumguard)
+
+DatumGuard reopens generated CAD files to check their geometry against the design requirements. Try two 12 × 8 m floor plans that differ at just one wall endpoint. Select **EN** for English. No account, installation, API key or private drawings required.
+
+| Run each sample | What the independent DXF reader should find |
+| --- | --- |
+| [01 · Open corner](https://datumguard-tjwnsdhfz.vercel.app/try) | A 300 mm gap breaks the perimeter. Look for `DG_ARCH_EXTERIOR_OPEN`. Export is blocked. |
+| [02 · Closed corner](https://datumguard-tjwnsdhfz.vercel.app/try) | The perimeter closes. Check the 96 m² result and download the sample ZIP. |
+
+**What should we catch next?** [Describe a CAD error in Discussions](https://github.com/tjwnsdhfz/datumguard/discussions) with a small, non-sensitive example. If this check helped you, star the project to find it again.
+
+두 예제의 **검사** 버튼을 눌러 결과를 비교해 보세요. 정상 도면은 DXF와 검증 결과를 내려받을 수 있습니다. [다음에 검증했으면 하는 오류](https://github.com/tjwnsdhfz/datumguard/discussions)를 남겨주세요. 실제 고객 도면이나 개인정보는 올리지 마세요.
+
 [![CI](https://github.com/tjwnsdhfz/datumguard/actions/workflows/ci.yml/badge.svg)](https://github.com/tjwnsdhfz/datumguard/actions/workflows/ci.yml)
 [![Deployment Smoke](https://github.com/tjwnsdhfz/datumguard/actions/workflows/deployment-smoke.yml/badge.svg)](https://github.com/tjwnsdhfz/datumguard/actions/workflows/deployment-smoke.yml)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Vercel-000000?logo=vercel)](https://datumguard-tjwnsdhfz.vercel.app)

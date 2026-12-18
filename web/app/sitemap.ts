@@ -7,6 +7,12 @@ const SITE_LAST_MODIFIED = new Date("2026-07-13T00:00:00.000Z");
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     {
+      url: `${PRODUCTION_ORIGIN}/try`,
+      lastModified: new Date("2026-12-18T00:00:00.000Z"),
+      priority: 0.9,
+      changeFrequency: "monthly",
+    },
+    {
       url: `${PRODUCTION_ORIGIN}/case-study`,
       lastModified: SITE_LAST_MODIFIED,
       priority: 1,

@@ -62,6 +62,7 @@ export default function CaseStudyPage() {
             측정합니다. 검증에 실패한 artifact는 공식 export가 될 수 없습니다.
           </p>
           <div className={styles.actions}>
+            <Link className={styles.secondaryAction} href="/try">300 mm 끊긴 벽 검사하기 →</Link>
             <Link className={styles.primaryAction} href="/frame">
               RUN VERIFIED FRAME
             </Link>
