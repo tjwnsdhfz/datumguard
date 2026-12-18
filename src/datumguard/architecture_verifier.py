@@ -20,7 +20,8 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import polygonize, unary_union
 
 from .architecture_models import ArchitecturalPlanContract, RectangularColumn
-from .core import compute_artifact_hash
+from .core import compute_artifact_hash, within_dimension_tolerance
+from .dxf_planar import supports_flat_xy
 from .models import Evidence, Measurement, RunStatus, Violation
 
 VERIFY_EPSILON_MM = 0.001
@@ -189,6 +190,15 @@ def _read_serialized_entities(
 
         geometry: BaseGeometry
         values: dict[str, float]
+        if not supports_flat_xy(entity):
+            violations.append(
+                Violation(
+                    code="DG_ARCH_DXF_ENTITY_UNSUPPORTED",
+                    message="DXF primitive cannot be faithfully remeasured as flat XY geometry.",
+                    entity_ids=[feature_id],
+                )
+            )
+            continue
         if isinstance(entity, Line):
             start = entity.dxf.start
             end = entity.dxf.end
@@ -280,6 +290,8 @@ def _measure_serialized_entity(
     entity: DXFEntity,
     entity_id: str,
 ) -> tuple[BaseGeometry, dict[str, float]]:
+    if not supports_flat_xy(entity):
+        raise ArchitecturalDxfReadError(f"primitive {entity_id} is not supported flat XY geometry")
     if isinstance(entity, Line):
         start = entity.dxf.start
         end = entity.dxf.end
@@ -596,6 +608,171 @@ def _remeasured_value(
         }
         return values[suffix]
     return entity.values[suffix]
+
+
+def _rectangle_errors(
+    entity: ArchitecturalRemeasuredEntity,
+    center: tuple[float, float],
+    axis: tuple[float, float],
+    width: float,
+    depth: float,
+) -> dict[str, float]:
+    """Compare footprints from serialized vertices, independently of the writer."""
+    if not isinstance(entity.geometry, Polygon) or "diameter" in entity.values:
+        return {}
+    points = list(entity.geometry.exterior.coords)[:-1]
+    if len(points) != 4:
+        return {}
+    c, s = axis
+    cx, cy = center
+    x, y = width / 2, depth / 2
+    expected = [
+        (cx + dx * c - dy * s, cy + dx * s + dy * c)
+        for dx, dy in ((-x, -y), (x, -y), (x, y), (-x, y))
+    ]
+    # DXF start vertex, winding and symmetry-equivalent rotations are immaterial.
+    aligned = min(
+        (
+            [points[(start + step * i) % 4] for i in range(4)]
+            for start in range(4)
+            for step in (1, -1)
+        ),
+        key=lambda candidate: max(math.dist(expected[i], candidate[i]) for i in range(4)),
+    )
+    return {
+        "max_corner_mm": max(math.dist(expected[i], aligned[i]) for i in range(4)),
+        "max_edge_mm": max(
+            abs(math.dist(aligned[i], aligned[(i + 1) % 4]) - side)
+            for i, side in enumerate((width, depth) * 2)
+        ),
+        "center_mm": math.dist(center, entity.geometry.centroid.coords[0]),
+    }
+
+
+def _host_geometry_checks(
+    contract: ArchitecturalPlanContract,
+    entities: dict[str, ArchitecturalRemeasuredEntity],
+    violations: list[Violation],
+) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = []
+
+    def record(kind: str, entity_id: str, errors: dict[str, float]) -> None:
+        passed = bool(errors) and all(
+            error <= VERIFY_EPSILON_MM + 1e-9 for error in errors.values()
+        )
+        details = {
+            "entity_id": entity_id,
+            "type": kind,
+            "epsilon_mm": VERIFY_EPSILON_MM,
+            "errors": errors,
+            "passed": passed,
+        }
+        checks.append(details)
+        if not passed:
+            violations.append(
+                Violation(
+                    code=f"DG_ARCH_{kind.upper()}_GEOMETRY_MISMATCH",
+                    message="저장된 그리드·벽·개구부의 위치 또는 형상이 설계 기준과 다릅니다.",
+                    entity_ids=[entity_id],
+                    details=details,
+                )
+            )
+
+    for grid in contract.grids:
+        entity = entities.get(grid.id)
+        if entity is None:
+            continue  # Missing representations are handled by the completeness check.
+        if not isinstance(entity.geometry, LineString):
+            record("grid", grid.id, {})
+            continue
+        a, b = entity.geometry.coords
+        # The grid is an undirected line; both finite endpoints must match.
+        error = min(
+            max(math.dist(grid.start, a), math.dist(grid.end, b)),
+            max(math.dist(grid.start, b), math.dist(grid.end, a)),
+        )
+        record("grid", grid.id, {"max_endpoint_mm": error})
+
+    walls = {wall.id: wall for wall in contract.walls}
+    for wall in contract.walls:
+        entity = entities.get(wall.id)
+        if entity is None:
+            continue
+        dx, dy = wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]
+        length = math.hypot(dx, dy)
+        center = (wall.start[0] + dx / 2, wall.start[1] + dy / 2)
+        errors = _rectangle_errors(
+            entity, center, (dx / length, dy / length), length, wall.thickness
+        )
+        record("wall", wall.id, errors)
+    for opening in contract.openings:
+        entity = entities.get(opening.id)
+        if entity is None:
+            continue
+        wall = walls[opening.wall_id]
+        length = math.dist(wall.start, wall.end)
+        ux, uy = (wall.end[0] - wall.start[0]) / length, (wall.end[1] - wall.start[1]) / length
+        distance = opening.offset + opening.width / 2
+        center = (wall.start[0] + ux * distance, wall.start[1] + uy * distance)
+        # DXF contract: the opening outline overcuts each host face by 0.001 mm.
+        # A longitudinal interval alone cannot detect a transverse displacement.
+        errors = _rectangle_errors(entity, center, (ux, uy), opening.width, wall.thickness + 0.002)
+        record("opening", opening.id, errors)
+    return checks
+
+
+def _column_shape_checks(
+    contract: ArchitecturalPlanContract,
+    entities: dict[str, ArchitecturalRemeasuredEntity],
+    violations: list[Violation],
+) -> list[dict[str, Any]]:
+    """Compare serialized footprints even when no explicit size dimension exists."""
+    checks: list[dict[str, Any]] = []
+    for column in contract.columns:
+        entity = entities.get(column.id)
+        details: dict[str, Any] = {
+            "entity_id": column.id,
+            "type": column.type,
+            "epsilon_mm": VERIFY_EPSILON_MM,
+        }
+        checks.append(details)
+        if entity is None or entity.layer != "A-COLS":
+            # The entity completeness check already marks the missing representation.
+            details.update(passed=False, reason="missing_column")
+            continue
+        errors: dict[str, float] = {}
+        if isinstance(column, RectangularColumn):
+            details["method"] = "ordered_corners_and_edge_lengths"
+            angle = math.radians(column.rotation_deg)
+            errors = _rectangle_errors(
+                entity,
+                column.center,
+                (math.cos(angle), math.sin(angle)),
+                column.width,
+                column.depth,
+            )
+        elif "diameter" in entity.values:
+            details["method"] = "circle_center_and_diameter"
+            errors["center_mm"] = math.dist(
+                column.center, (entity.values["center.0"], entity.values["center.1"])
+            )
+            errors["diameter_mm"] = abs(column.diameter - entity.values["diameter"])
+        if not errors:
+            details["reason"] = "unexpected_primitive_or_vertex_count"
+        passed = bool(errors) and all(
+            error <= VERIFY_EPSILON_MM + 1e-9 for error in errors.values()
+        )
+        details.update(passed=passed, errors=errors)
+        if not passed:
+            violations.append(
+                Violation(
+                    code="DG_ARCH_COLUMN_GEOMETRY_MISMATCH",
+                    message="저장된 기둥의 중심·크기·회전 형상이 설계 기준과 다릅니다.",
+                    entity_ids=[column.id],
+                    details=details,
+                )
+            )
+    return checks
 
 
 def _constraint_violations(
@@ -923,10 +1100,8 @@ def verify_architecture_dxf(
                 locked_failure = True
             continue
         deviation = actual - dimension.target
-        passed = (
-            dimension.tolerance_lower - VERIFY_EPSILON_MM - 1e-9
-            <= deviation
-            <= dimension.tolerance_upper + VERIFY_EPSILON_MM + 1e-9
+        passed = within_dimension_tolerance(
+            deviation, dimension.tolerance_lower, dimension.tolerance_upper
         )
         measurements.append(
             Measurement(
@@ -959,6 +1134,8 @@ def verify_architecture_dxf(
             )
             locked_failure = locked_failure or dimension.locked
 
+    column_checks = _column_shape_checks(contract, entities, violations)
+    host_checks = _host_geometry_checks(contract, entities, violations)
     violations.extend(_constraint_violations(contract, entities, centerlines))
     if not violations and all(item.passed for item in measurements):
         status = RunStatus.PASSED
@@ -980,6 +1157,8 @@ def verify_architecture_dxf(
                     "serialized_bytes_read": len(dxf_bytes),
                     "entity_count": len(entities),
                     "writer_geometry_reused": False,
+                    "column_shape_checks": column_checks,
+                    "host_geometry_checks": host_checks,
                     "design_kind": "architectural_plan",
                 },
             )

@@ -292,7 +292,9 @@ LLM 출력에 근거 없는 숫자나 contract에 없는 ID가 있으면 `DG_PRO
 ### 수치 정책
 
 - 내부 계산은 Python double을 사용한다.
-- 비교 epsilon은 `0.001mm`다.
+- DXF 형상 비교 격자는 `0.001mm`다. 플레이트·건축·배관 dimension에 명시한 구간에는
+  이 값을 더하지 않는다. 양쪽 공차가 모두 0인 v1 명목치만 기존 ±0.001mm 비교를 유지한다.
+  경계 부동소수점 오차 허용은 1e-9mm다.
 - CP-SAT repair는 모든 mm 값을 1000배 하여 integer micrometer grid로 변환한다.
 - Hash 생성 시 값은 0.001mm grid로 정규화한다.
 
@@ -427,14 +429,14 @@ SVG·PDF·JSON의 feature ID는 DXF XDATA와 일치해야 한다. PDF에는 `DO 
 
 | 도구 | 핵심 입력 | 결과/상태 |
 |---|---|---|
-| `design_contract_draft` | form_values, intent_text | draft/needs_confirmation |
-| `design_contract_validate` | contract | under_constrained/ready/infeasible |
-| `drawing_generate` | ready contract | generated_unverified |
-| `drawing_verify` | contract, artifact ref | passed/repairable/failed |
+| `design_contract_draft` | contract, intent_text? | ready/needs_confirmation/under_constrained/infeasible |
+| `design_contract_validate` | contract | under_constrained/ready/needs_confirmation/infeasible |
+| `drawing_generate` | contract, verify_in_memory=false | 기본 generated_unverified · true면 DXF 재측정 결과만 반환 |
+| `drawing_verify` | contract, dxf_base64 | 주어진 바이트의 독립 검증 결과 |
 | `repair_propose` | contract, violations | bounded proposal |
 | `repair_apply` | contract, accepted proposal | new revision |
 | `drawing_compare` | baseline, candidate | dimension/feature/constraint diff |
-| `export_bundle` | passed verification | local bundle path |
+| `export_bundle` | contract, workspace, auto_repair?, expected_contract_hash?, expected_artifact_hash? | 재검증 후 local bundle path, 검토 해시 쌍을 보내면 수정 금지 및 불일치 차단 |
 | `rhino_preview` | verified artifact | secondary evidence/mismatch |
 | `artifact_audit` | DXF/STEP/IFC bytes | immutable informational audit |
 | `artifact_compare` | baseline/candidate artifacts | revision evidence |
@@ -442,12 +444,14 @@ SVG·PDF·JSON의 feature ID는 DXF XDATA와 일치해야 한다. PDF에는 `DO 
 | `frame_analyze` | structural frame contract | deterministic screening evidence |
 | `frame_repair_propose` | structural frame contract | bounded section proposal |
 | `frame_rhino_adapt` | Rhino/GH exchange | normalized mm contract/confirmation |
+| `frame_rhino_roundtrip` | Rhino/GH exchange | object identity + screening + DXF remeasurement |
 | `frame_dxf_generate_verify` | structural frame contract | exact solve + reopened DXF gate |
 | `frame_surrogate_predict` | structural frame contract | PREDICTED/REVIEW_REQUIRED only |
 | `frame_opensees_parity_evidence` | 없음 | packaged 6-case parity evidence |
 
-MCP 로컬 artifact는 사용자가 지정한 workspace 아래 `.datumguard/runs/{contract_hash}/`에 저장한다. 입력 경로 밖 쓰기와 임의 명령 실행을 허용하지 않는다.
-현재 public MCP surface는 기존 9개 contract 도구와 위 확장 9개를 합한 18개다.
+MCP 로컬 artifact는 사용자가 지정한 workspace 아래 `.datumguard/runs/{contract_hash의 hex 앞 12자}/datumguard-verified.zip`에 저장한다. 같은 경로의 기존 파일은 교체되므로 클라이언트가 먼저 저장 위치를 확인받아야 한다.
+현재 public MCP surface는 기존 9개 contract 도구와 확장 10개를 합한 19개다.
+5종 JSON Schema는 별도 resource다. [MCP 검토·출력 흐름과 호환성](quality/agent-workflow-2026-12-18.md)을 참조한다.
 
 ## 14. HTTP API
 
@@ -661,7 +665,7 @@ MCP 공개 도구 수와 이름은 유지하고 `design_kind`로 plate/architect
 | DG-FRAME-FR-014 | frame_gnn + benchmark JSON | 90-case topology holdout, leakage and GraphSAGE/GAT tests |
 | DG-FRAME-FR-015 | frame_surrogate | missing/corrupt/OOD/high-uncertainty REVIEW_REQUIRED tests |
 | DG-FRAME-FR-016 | frame_cad_service + frame_surrogate | official solver separation and no-authoritative-AI tests |
-| DG-FRAME-FR-017 | API + MCP | assurance schema/routes and 18-tool inventory tests |
+| DG-FRAME-FR-017 | API + MCP | assurance schema/routes and 19-tool inventory tests |
 | DG-FRAME-FR-018 | `/frame` + deployment smoke | DOM/domain/deterministic canary/release SHA/CORS gate |
 | DG-NFR-001~010 | 전체 | CI, security, performance, compatibility suites |
 
@@ -698,8 +702,7 @@ MCP 공개 도구 수와 이름은 유지하고 `design_kind`로 plate/architect
 - `SolidPartContract`는 `mounting_plate`, `angle_bracket`, `flange` discriminated union이다.
 - STEP은 writer timestamp를 canonicalize하여 동일 contract의 artifact와 bundle hash를 재현한다.
 - 웹 mesh는 재입력 STEP의 tessellation이며 공식 치수 판정 source가 아니다.
-- 기존 9개 MCP contract 도구는 변경하지 않고 Artifact/Solid 3개와 FrameGuard 6개를 추가해
-  총 18개 tool을 제공한다.
+- 기존 9개 MCP contract 도구와 Artifact/Solid 3개, FrameGuard 7개를 합해 총 19개 tool을 제공한다.
 - Rhino 8 smoke는 hosted API 밖의 repository-owned driver만 RhinoCode로 실행한다. 결과는 secondary
   interoperability evidence이며 OpenCascade 공식 verifier를 덮어쓰지 않는다.
 

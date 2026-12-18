@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -402,8 +402,23 @@ function Field({
   );
 }
 
+function noteMatches(text: string, response: ApiResult | null) {
+  const spans = response?.violations.find((v) => v.code === "DG_NEEDS_CONFIRMATION")?.details?.spans;
+  if (!Array.isArray(spans)) return [];
+  // The service cites Unicode code points; selectionStart/End use UTF-16 offsets.
+  const offsets = [0];
+  for (const char of text) offsets.push(offsets[offsets.length - 1] + char.length);
+  return spans.flatMap((span) => {
+    if (!Number.isInteger(span?.start) || !Number.isInteger(span?.end) ||
+        span.start < 0 || span.end <= span.start || span.end >= offsets.length) return [];
+    const start = offsets[span.start];
+    const end = offsets[span.end];
+    return text.slice(start, end) === span.text ? [{ start, end, text: text.slice(start, end) }] : [];
+  });
+}
+
 function PlateWorkspace() {
-  const [draft, setDraft] = useState<Draft>(DEFAULT_DRAFT);
+  const [draft, setDraftState] = useState<Draft>(DEFAULT_DRAFT);
   const [hydrated, setHydrated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ApiResult | null>(null);
@@ -411,16 +426,28 @@ function PlateWorkspace() {
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [lastAction, setLastAction] = useState<"intent" | "verify" | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const verificationGeneration = useRef(0);
+  const note = useRef<HTMLTextAreaElement>(null);
+  const matches = noteMatches(draft.intentText, intentResult ?? result);
+  const setDraft = useCallback((next: SetStateAction<Draft>) => {
+    verificationGeneration.current += 1;
+    setDraftState(next);
+    setResult(null);
+    setIntentResult(null);
+    setNetworkError(null);
+    setLoading(false);
+  }, []);
   const readiness = useBackendReadiness("mechanical_ship_plate");
 
   useEffect(() => {
+    const initialGeneration = verificationGeneration.current;
     loadDraft<Draft>()
       .then((saved) => {
-        if (saved) setDraft(saved);
+        if (saved && verificationGeneration.current === initialGeneration) setDraft(saved);
       })
       .catch((error) => setStorageError(error instanceof Error ? error.message : "로컬 draft를 읽지 못했습니다."))
       .finally(() => setHydrated(true));
-  }, []);
+  }, [setDraft]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -477,12 +504,14 @@ function PlateWorkspace() {
     setLastAction("intent");
     setLoading(true);
     setNetworkError(null);
+    const requestGeneration = ++verificationGeneration.current;
     try {
-      setIntentResult(await request("/api/v1/contracts/draft", { contract, intent_text: draft.intentText }, 30_000));
+      const payload = await request("/api/v1/contracts/draft", { contract, intent_text: draft.intentText }, 30_000);
+      if (requestGeneration === verificationGeneration.current) setIntentResult(payload);
     } catch (error) {
-      setNetworkError(apiErrorMessage(error, "조건 모호성 확인 요청에 실패했습니다."));
+      if (requestGeneration === verificationGeneration.current) setNetworkError(apiErrorMessage(error, "조건 모호성 확인 요청에 실패했습니다."));
     } finally {
-      setLoading(false);
+      if (requestGeneration === verificationGeneration.current) setLoading(false);
     }
   }
 
@@ -493,15 +522,18 @@ function PlateWorkspace() {
       return;
     }
     setLastAction("verify");
+    setIntentResult(null);
     setLoading(true);
     setNetworkError(null);
     setResult(null);
+    const requestGeneration = ++verificationGeneration.current;
     try {
-      setResult(await request("/api/v1/designs/run?auto_repair=true", contract));
+      const payload = await request("/api/v1/designs/run?auto_repair=true", contract);
+      if (requestGeneration === verificationGeneration.current) setResult(payload);
     } catch (error) {
-      setNetworkError(apiErrorMessage(error, "Plate 검증 요청에 실패했습니다."));
+      if (requestGeneration === verificationGeneration.current) setNetworkError(apiErrorMessage(error, "Plate 검증 요청에 실패했습니다."));
     } finally {
-      setLoading(false);
+      if (requestGeneration === verificationGeneration.current) setLoading(false);
     }
   }
 
@@ -652,6 +684,7 @@ function PlateWorkspace() {
             <label className="field">
               <span>자연어 추가 조건 <small>선택</small></span>
               <textarea
+                ref={note}
                 value={draft.intentText}
                 maxLength={2000}
                 rows={3}
@@ -660,13 +693,29 @@ function PlateWorkspace() {
               />
             </label>
             <div className="intent-footer">
-              <p>AI가 원문에 없는 숫자·단위·좌표를 추정하지 않습니다.</p>
+              <p>메모는 도면에 자동 적용되지 않습니다. 치수와 단위는 폼에서 지정하세요.</p>
               <button type="button" className="secondary-button" disabled={loading || readiness.state !== "ready" || !draft.intentText.trim()} onClick={checkIntent}>조건 모호성 확인</button>
             </div>
-            {intentResult && (
+            {matches.length > 0 ? (
+              <div className="inline-status warn note-review" role="status" data-testid="plate-intent-confirmation">
+                <strong>확인할 표현 {matches.length}곳</strong>
+                <span>조건을 폼에 반영한 뒤 해당 표현을 메모에서 지우고 다시 검증하세요.</span>
+                <div className="note-matches">
+                  {matches.slice(0, 8).map(({ start, end, text }) => (
+                    <button key={start} type="button" className="secondary-button"
+                      aria-label={`메모에서 ${text} 선택`}
+                      onClick={() => {
+                        note.current?.focus();
+                        note.current?.setSelectionRange(start, end);
+                      }}>{text}</button>
+                  ))}
+                  {matches.length > 8 && <span>외 {matches.length - 8}곳</span>}
+                </div>
+              </div>
+            ) : intentResult && (
               <div className={`inline-status ${intentResult.status === "ready" ? "pass" : "warn"}`}>
                 <strong>{intentResult.status}</strong>
-                <span>{intentResult.violations[0]?.message || "폼 값과 충돌하는 조건을 찾지 못했습니다."}</span>
+                <span>{intentResult.violations[0]?.message || "확인할 숫자나 모호한 표현이 감지되지 않았습니다. 메모는 자동 적용되지 않습니다."}</span>
               </div>
             )}
           </div>

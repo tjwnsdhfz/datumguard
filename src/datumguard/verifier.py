@@ -15,7 +15,8 @@ from shapely.geometry import Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from .artifacts import DXF_LAYERS, XDATA_APP_ID
-from .core import compute_artifact_hash
+from .core import compute_artifact_hash, within_dimension_tolerance
+from .dxf_planar import supports_flat_xy
 from .models import (
     CircularPattern,
     DesignContract,
@@ -169,6 +170,19 @@ def _read_entities(
             )
             continue
 
+        # A 2D projection is not evidence for an arbitrary OCS/3D primitive. The
+        # writer emits flat XY circles and straight, zero-width polylines only.
+        # Reject geometry the independent reader does not reconstruct faithfully.
+        if not supports_flat_xy(entity):
+            violations.append(
+                Violation(
+                    code="DG_DXF_ENTITY_UNSUPPORTED",
+                    message="DXF entity is not a flat XY primitive supported by this verifier.",
+                    entity_ids=[feature_id],
+                )
+            )
+            continue
+
         if isinstance(entity, Circle):
             center = entity.dxf.center
             radius = float(entity.dxf.radius)
@@ -306,9 +320,8 @@ def _dimension_measurements(
             )
             continue
         deviation = actual - dimension.target
-        passed = (
-            deviation >= dimension.tolerance_lower - VERIFY_EPSILON_MM
-            and deviation <= dimension.tolerance_upper + VERIFY_EPSILON_MM
+        passed = within_dimension_tolerance(
+            deviation, dimension.tolerance_lower, dimension.tolerance_upper
         )
         measurement = Measurement(
             measurement_id=f"measurement-{dimension.id}",

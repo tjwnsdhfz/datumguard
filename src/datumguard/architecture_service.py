@@ -32,6 +32,8 @@ from .architecture_verifier import (
     ArchitecturalVerificationResult,
     verify_architecture_dxf,
 )
+from .core import compute_artifact_hash, within_dimension_tolerance
+from .intent_guard import apply_intent_guard
 from .models import (
     ContractStatus,
     ErrorInfo,
@@ -103,8 +105,8 @@ def validate_architecture_contract(
             status = ContractStatus.INFEASIBLE
             continue
         deviation = actual - dimension.target
-        if dimension.locked and not (
-            dimension.tolerance_lower - 0.001 <= deviation <= dimension.tolerance_upper + 0.001
+        if dimension.locked and not within_dimension_tolerance(
+            deviation, dimension.tolerance_lower, dimension.tolerance_upper
         ):
             violations.append(
                 Violation(
@@ -171,7 +173,7 @@ def validate_architecture_contract(
         )
         status = ContractStatus.INFEASIBLE
 
-    return ArchitecturalContractValidationResponse(
+    result = ArchitecturalContractValidationResponse(
         status=status,
         contract_hash=contract_hash,
         violations=violations,
@@ -188,6 +190,8 @@ def validate_architecture_contract(
         ],
         normalized_contract=normalized,
     )
+    apply_intent_guard(result, contract.intent_text)
+    return result
 
 
 def generate_architecture_only(
@@ -196,7 +200,9 @@ def generate_architecture_only(
     validation = validate_architecture_contract(contract)
     if validation.status != ContractStatus.READY or validation.normalized_contract is None:
         raise ServiceFailure(
-            "DG_ARCH_CONTRACT_INFEASIBLE",
+            "DG_NEEDS_CONFIRMATION"
+            if validation.status == ContractStatus.NEEDS_CONFIRMATION
+            else "DG_ARCH_CONTRACT_INFEASIBLE",
             "ArchitecturalPlanContract가 drawing generation 준비 상태가 아닙니다.",
             {
                 "status": validation.status.value,
@@ -223,6 +229,16 @@ def verify_architecture_only(
     validation = validate_architecture_contract(contract)
     if validation.normalized_contract is None:
         raise ServiceFailure("DG_INPUT_INVALID", "Architecture normalization failed.", {})
+    if validation.status != ContractStatus.READY:
+        return ArchitecturalVerificationResult(
+            status=RunStatus.FAILED,
+            contract_hash=validation.contract_hash,
+            artifact_hash=compute_artifact_hash(dxf_bytes),
+            measurements=[],
+            violations=validation.violations,
+            evidence=validation.evidence,
+            summary={"summary_source": "contract_validation", "dxf_reopened": False},
+        )
     try:
         return verify_architecture_dxf(
             validation.normalized_contract,
@@ -273,7 +289,11 @@ def _run_architecture_design_legacy(
             summary=_summary(normalized),
             timeline=timeline,
             error=ErrorInfo(
-                code="DG_ARCH_CONTRACT_INFEASIBLE",
+                code=(
+                    "DG_NEEDS_CONFIRMATION"
+                    if validation.status == ContractStatus.NEEDS_CONFIRMATION
+                    else "DG_ARCH_CONTRACT_INFEASIBLE"
+                ),
                 message="공식 건축 도면 생성 조건을 충족하지 못했습니다.",
                 details={"contract_status": validation.status.value},
                 correlation_id=_correlation_id(),
@@ -752,7 +772,11 @@ def run_architecture_design(
             summary={**_summary(normalized), "auto_repair": auto_repair, "repair_history": []},
             timeline=timeline,
             error=ErrorInfo(
-                code="DG_ARCH_CONTRACT_INFEASIBLE",
+                code=(
+                    "DG_NEEDS_CONFIRMATION"
+                    if validation.status == ContractStatus.NEEDS_CONFIRMATION
+                    else "DG_ARCH_CONTRACT_INFEASIBLE"
+                ),
                 message="Official architecture drawing generation requirements were not met.",
                 details={"contract_status": validation.status.value},
                 correlation_id=_correlation_id(),

@@ -7,7 +7,10 @@ import { WorkspaceNavigation, WorkspaceSkipLink } from "@/app/components/workspa
 import { apiErrorMessage, apiPostJson } from "@/lib/api-client";
 import { loadDraft, saveDraft } from "@/lib/draft-db";
 import { useBackendReadiness } from "@/lib/use-backend-readiness";
-import { MAX_PROJECT_BYTES, parseArchitecture, serializeArchitecture } from "@/lib/architecture-file";
+import {
+  MAX_PROJECT_BYTES, parseArchitecture, projectIdAllocator, proposeProjectLocks,
+  serializeArchitecture, type LockedDimension,
+} from "@/lib/architecture-file";
 
 type Point = [number, number];
 type Tool = "select" | "pan" | "wall" | "column" | "door" | "window";
@@ -66,6 +69,7 @@ export type ArchitectureDraft = {
   openings: Opening[];
   columns: Column[];
   roomSeeds: RoomSeed[];
+  dimensions?: LockedDimension[];
 };
 
 type Measurement = {
@@ -161,6 +165,12 @@ const STUDIO_PRESET: ArchitectureDraft = {
     { id: "room-studio", name: "Open Studio", point: [8000, 2000], expected_area: 32000000 },
     { id: "room-review", name: "Meeting / Review", point: [8000, 6000], expected_area: 32000000 },
   ],
+  dimensions: [
+    { id: "dim-south-length", path: "walls.wall-south.length", target: 12000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "wall-south" } },
+    { id: "dim-west-length", path: "walls.wall-west.length", target: 8000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "wall-west" } },
+    { id: "dim-entry-width", path: "openings.door-entry.width", target: 1000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "door-entry" } },
+    { id: "dim-column-x", path: "columns.column-a.center.0", target: 4000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "column-a-x" } },
+  ],
 };
 
 function openLoopPreset(): ArchitectureDraft {
@@ -193,12 +203,10 @@ function openingEndpoints(opening: Opening, wall: Wall): [Point, Point] {
 }
 
 function architectureContract(draft: ArchitectureDraft) {
-  const dimensions = [
-    { id: "dim-south-length", path: "walls.wall-south.length", target: 12000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "wall-south" } },
-    { id: "dim-west-length", path: "walls.wall-west.length", target: 8000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "wall-west" } },
-    { id: "dim-entry-width", path: "openings.door-entry.width", target: 1000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "door-entry" } },
-    { id: "dim-column-x", path: "columns.column-a.center.0", target: draft.columns[0]?.center[0] ?? 4000, tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true, source: { kind: "form", ref: "column-a-x" } },
-  ];
+  if (!draft.dimensions?.length) throw new Error("검증할 기준 치수를 먼저 확인해 주세요.");
+  const exterior = draft.walls.filter(wall => wall.wall_type === "exterior");
+  if (!exterior.length) throw new Error("외벽이 없는 평면은 미리보기만 가능합니다.");
+  const nextId = projectIdAllocator(draft);
   return {
     schema_version: "1.0.0",
     design_kind: "architectural_plan",
@@ -209,14 +217,16 @@ function architectureContract(draft: ArchitectureDraft) {
     openings: draft.openings,
     columns: draft.columns,
     room_seeds: draft.roomSeeds,
-    dimensions,
+    dimensions: draft.dimensions,
     constraints: [
-      { id: "constraint-exterior", type: "exterior_closed_loop", entity_ids: ["wall-south", "wall-east", "wall-north", "wall-west"], parameters: { tolerance: 1 }, required: true },
-      { id: "constraint-connected", type: "walls_connected", entity_ids: draft.walls.map((wall) => wall.id), parameters: { tolerance: 1 }, required: true },
-      { id: "constraint-openings", type: "openings_inside_walls", entity_ids: draft.openings.map((opening) => opening.id), parameters: {}, required: true },
-      { id: "constraint-rooms", type: "room_resolved", entity_ids: draft.roomSeeds.map((room) => room.id), parameters: {}, required: true },
-      { id: "constraint-column-grid", type: "column_grid_alignment", entity_ids: draft.columns.map((column) => column.id), parameters: { tolerance: 1 }, required: true },
-      { id: "constraint-duplicates", type: "duplicate_geometry", entity_ids: [], parameters: {}, required: true },
+      { id: nextId("constraint-exterior"), type: "exterior_closed_loop", entity_ids: exterior.map(wall => wall.id), parameters: { tolerance: 1 }, required: true },
+      { id: nextId("constraint-connected"), type: "walls_connected", entity_ids: draft.walls.map((wall) => wall.id), parameters: { tolerance: 1 }, required: true },
+      { id: nextId("constraint-openings"), type: "openings_inside_walls", entity_ids: draft.openings.map((opening) => opening.id), parameters: {}, required: true },
+      { id: nextId("constraint-rooms"), type: "room_resolved", entity_ids: draft.roomSeeds.map((room) => room.id), parameters: {}, required: true },
+      ...(draft.columns.length && draft.grids.length ? [
+        { id: nextId("constraint-column-grid"), type: "column_grid_alignment", entity_ids: draft.columns.map((column) => column.id), parameters: { tolerance: 1 }, required: true },
+      ] : []),
+      { id: nextId("constraint-duplicates"), type: "duplicate_geometry", entity_ids: [], parameters: {}, required: true },
     ],
     free_parameters: [],
     drawing_profile: { id: "architecture-profile-default", sheet_size: "A3", scale_denominator: 100, include_dimensions: true, include_room_labels: true, title_block: true },
@@ -378,16 +388,23 @@ export default function ArchitectureWorkspace() {
   const health = readiness.state;
   const healthAttempts = readiness.attempts;
   const svgRef = useRef<SVGSVGElement>(null);
+  const hasLocks = Boolean(draft.dimensions?.length);
+  const reviewedDimensions = hasLocks ? draft.dimensions! : proposeProjectLocks(draft);
+  const previewReason = !draft.walls.some(wall => wall.wall_type === "exterior")
+    ? "외벽이 없는 평면은 미리보기만 가능합니다."
+    : reviewedDimensions.length > 250
+      ? "기준 치수가 250개를 초과합니다. 검증할 치수를 지정한 작업 파일을 열어 주세요."
+      : null;
 
   useEffect(() => {
+    const initialGeneration = verificationGeneration.current;
     loadDraft<ArchitectureDraft>(DRAFT_KEY)
       .then((saved) => {
-        if (
-          saved &&
-          saved.walls.some((wall) => wall.id === "wall-service") &&
-          saved.roomSeeds.length === 4
-        ) {
-          setDraft(saved);
+        if (saved && verificationGeneration.current === initialGeneration) {
+          // IndexedDB is an input boundary too; imported projects need not have the demo's IDs.
+          const restored = parseArchitecture(serializeArchitecture(saved));
+          setDraft(restored);
+          setSelectedId(restored.columns[0]?.id ?? restored.walls[0]?.id ?? "");
         }
       })
       .catch((error) => setStorageError(error instanceof Error ? error.message : "로컬 draft를 읽지 못했습니다."))
@@ -435,6 +452,7 @@ export default function ArchitectureWorkspace() {
   }
 
   function undo() {
+    if (!history.length) return;
     verificationGeneration.current += 1;
     setHistory((items) => {
       if (!items.length) return items;
@@ -442,11 +460,14 @@ export default function ArchitectureWorkspace() {
       setFuture((redoItems) => [cloneDraft(draft), ...redoItems].slice(0, 50));
       setDraft(cloneDraft(previous));
       setVerification("idle");
+      setResult(null);
+      setMessage(null);
       return items.slice(0, -1);
     });
   }
 
   function redo() {
+    if (!future.length) return;
     verificationGeneration.current += 1;
     setFuture((items) => {
       if (!items.length) return items;
@@ -454,16 +475,22 @@ export default function ArchitectureWorkspace() {
       setHistory((past) => [...past, cloneDraft(draft)].slice(-50));
       setDraft(cloneDraft(next));
       setVerification("idle");
+      setResult(null);
+      setMessage(null);
       return items.slice(1);
     });
   }
 
   const pointFromEvent = (event: React.PointerEvent<SVGSVGElement>): Point => {
-    const bounds = svgRef.current?.getBoundingClientRect();
-    if (!bounds) return [0, 0];
-    const screenX = viewBox.x + ((event.clientX - bounds.left) / bounds.width) * viewBox.width;
-    const screenY = viewBox.y + ((event.clientY - bounds.top) / bounds.height) * viewBox.height;
-    return [screenX, PLAN_HEIGHT - screenY];
+    const svg = svgRef.current;
+    const matrix = svg?.getScreenCTM();
+    if (!svg || !matrix) return [0, 0];
+    // Include SVG letterboxing and CSS transforms instead of stretching the viewBox to its bounds.
+    const point = svg.createSVGPoint();
+    point.x = event.clientX;
+    point.y = event.clientY;
+    const model = point.matrixTransform(matrix.inverse());
+    return [model.x, PLAN_HEIGHT - model.y];
   };
 
   const beginDrag = (
@@ -545,6 +572,9 @@ export default function ArchitectureWorkspace() {
     }
     verificationGeneration.current += 1;
     setDraft(next);
+    setVerification("idle");
+    setResult(null);
+    setMessage(null);
   };
 
   const pointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -597,7 +627,7 @@ export default function ArchitectureWorkspace() {
   };
 
   const download = () => {
-    if (!result?.bundle_base64 || result.status !== "passed") return;
+    if (verification !== "passed" || drag || !result?.bundle_base64 || result.status !== "passed") return;
     const binary = window.atob(result.bundle_base64);
     const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
@@ -624,6 +654,7 @@ export default function ArchitectureWorkspace() {
       if (field === "y") column.center[1] = value;
       if (field === "width") column.width = value;
       if (field === "depth") column.depth = value;
+      if (field === "rotation") column.rotation_deg = value;
     } else if (wall) {
       const map: Record<string, ["start" | "end", 0 | 1]> = { x1: ["start", 0], y1: ["start", 1], x2: ["end", 0], y2: ["end", 1] };
       if (field === "thickness") wall.thickness = value;
@@ -691,6 +722,7 @@ export default function ArchitectureWorkspace() {
         {draft.columns.map((column) => (
           <rect
             key={column.id}
+            data-column-id={column.id}
             data-testid={column.id === "column-a" ? "architecture-draggable-column" : undefined}
             data-snap-state={column.id === "column-a" ? snapState : undefined}
             className={`arch-column ${selectedId === column.id ? "selected" : ""}`}
@@ -698,6 +730,7 @@ export default function ArchitectureWorkspace() {
             y={y(column.center[1]) - column.depth / 2}
             width={column.width}
             height={column.depth}
+            transform={`rotate(${-column.rotation_deg} ${column.center[0]} ${y(column.center[1])})`}
             onPointerDown={(event) => beginDrag(event, "column", column.id)}
           />
         ))}
@@ -731,6 +764,19 @@ export default function ArchitectureWorkspace() {
           <label>프로젝트 이름<input maxLength={200} value={draft.projectName} onChange={e => commit({ ...draft, projectName: e.target.value })} /></label>
           <div className="project-file-actions"><button type="button" disabled={!draft.projectName.trim()} onClick={saveProjectFile}>작업 파일 저장</button><label className="project-file-input">{readingFile ? "파일 확인 중…" : "작업 파일 선택"}<input aria-label="작업 파일 선택" type="file" accept=".json,application/json" disabled={readingFile} onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; void readProjectFile(file); }} /></label></div>
           <small>DatumGuard JSON · 최대 1MB · 파일 선택만으로 서버에 전송하지 않습니다. 임시 저장은 30일 후 만료되므로 작업 파일을 보관하세요.</small>
+          {previewReason ? <p role="alert">{previewReason}</p> : (
+            <details key={hasLocks ? "locked" : "proposal"} open={!hasLocks} data-testid="architecture-locks">
+              <summary>{hasLocks ? "고정된 기준 치수" : "기준 치수 확인 필요"} · {reviewedDimensions.length}개</summary>
+              <small>단위 mm · 기준값과 공차는 형상을 편집해도 바뀌지 않습니다.</small>
+              <div style={{ maxHeight: 180, overflow: "auto", overflowWrap: "anywhere" }}>
+                {reviewedDimensions.map(item => <small key={item.id}>{item.path} · {item.target} mm ({item.tolerance_lower} / +{item.tolerance_upper})</small>)}
+              </div>
+              {!hasLocks && <button type="button" data-testid="architecture-confirm-locks" onClick={() => {
+                commit({ ...draft, dimensions: reviewedDimensions });
+                setFileNotice("기준 치수를 고정했습니다. DXF를 생성하고 검증해 주세요.");
+              }}>현재 치수와 공차를 검증 기준으로 고정</button>}
+            </details>
+          )}
           {pendingDraft && <div className="project-file-preview"><strong>{pendingDraft.projectName}</strong><p>벽 {pendingDraft.walls.length}개 · 기둥 {pendingDraft.columns.length}개 · 현재 작업은 실행 취소로 되돌릴 수 있습니다.</p><button type="button" onClick={() => { commit(pendingDraft); setSelectedId(pendingDraft.columns[0]?.id ?? pendingDraft.walls[0]?.id ?? ""); setViewBox(FIT_VIEW); setPendingDraft(null); setFileNotice("작업 파일을 열었습니다. 입력이 변경되어 다시 검증해야 합니다."); }}>이 작업 열기</button><button type="button" onClick={() => { setPendingDraft(null); setFileNotice("파일 열기를 취소했습니다."); }}>취소</button></div>}
           {fileError && <p role="alert">{fileError} 현재 작업은 유지됩니다.</p>}
           <p role="status">{fileNotice}</p>
@@ -772,6 +818,7 @@ export default function ArchitectureWorkspace() {
           <div className="arch-panel-title"><span>PROPERTIES</span><strong>{selectedId || "No selection"}</strong></div>
           <div className="arch-inspector">
             {selectedColumn && <><InspectorRow label="Center X" value={selectedColumn.center[0]} onChange={(value) => updateNumber("x", value)} /><InspectorRow label="Center Y" value={selectedColumn.center[1]} onChange={(value) => updateNumber("y", value)} /><InspectorRow label="Width" value={selectedColumn.width} onChange={(value) => updateNumber("width", value)} /><InspectorRow label="Depth" value={selectedColumn.depth} onChange={(value) => updateNumber("depth", value)} /></>}
+            {selectedColumn && <InspectorRow label="Rotation" unit="°" value={selectedColumn.rotation_deg} onChange={(value) => updateNumber("rotation", value)} />}
             {selectedWall && <><InspectorRow label="Start X" value={selectedWall.start[0]} onChange={(value) => updateNumber("x1", value)} /><InspectorRow label="Start Y" value={selectedWall.start[1]} onChange={(value) => updateNumber("y1", value)} /><InspectorRow label="End X" value={selectedWall.end[0]} onChange={(value) => updateNumber("x2", value)} /><InspectorRow label="End Y" value={selectedWall.end[1]} onChange={(value) => updateNumber("y2", value)} /><InspectorRow label="Thickness" value={selectedWall.thickness} onChange={(value) => updateNumber("thickness", value)} /></>}
             {selectedOpening && <><div className="arch-readonly"><span>Host wall</span><code>{selectedOpening.wall_id}</code></div><InspectorRow label="Offset" value={selectedOpening.offset} onChange={(value) => updateNumber("offset", value)} /><InspectorRow label="Width" value={selectedOpening.width} onChange={(value) => updateNumber("width", value)} /></>}
             {selectedGrid && <InspectorRow label={`${selectedGrid.axis.toUpperCase()} offset`} value={selectedGrid.axis === "x" ? selectedGrid.start[0] : selectedGrid.start[1]} onChange={(value) => updateNumber("offset", value)} />}
@@ -792,7 +839,7 @@ export default function ArchitectureWorkspace() {
             <div data-testid="architecture-stage-gate"><span>05</span><div><strong>Approved</strong><small>No pass, no official bundle</small></div></div>
           </div>
 
-          <button data-testid="architecture-run-verification" className="arch-run" type="button" disabled={verification === "running" || health !== "ready"} onClick={runVerification}>{verification === "running" ? <><span className="spinner" /> READING DXF…</> : health === "failed" ? <><ArchitectureIcon name="alert" /> 재연결 필요</> : health !== "ready" ? <><span className="spinner" /> 검증 엔진 준비 중</> : verification === "failed" ? <><ArchitectureIcon name="run" /> RETRY MANUALLY</> : <><ArchitectureIcon name="run" /> GENERATE + VERIFY DXF</>}</button>
+          <button data-testid="architecture-run-verification" className="arch-run" type="button" disabled={verification === "running" || health !== "ready" || !hasLocks || Boolean(previewReason)} onClick={runVerification}>{previewReason ? "미리보기 전용" : !hasLocks ? "작업 파일에서 기준 치수를 확인하세요" : verification === "running" ? <><span className="spinner" /> READING DXF…</> : health === "failed" ? <><ArchitectureIcon name="alert" /> 재연결 필요</> : health !== "ready" ? <><span className="spinner" /> 검증 엔진 준비 중</> : verification === "failed" ? <><ArchitectureIcon name="run" /> RETRY MANUALLY</> : <><ArchitectureIcon name="run" /> GENERATE + VERIFY DXF</>}</button>
           <p className="arch-boundary">NOT A CERTIFICATION · 구조·안전·법규 판정이 아닙니다.</p>
         </aside>
       </section>
@@ -822,7 +869,7 @@ function TreeItem({ label, active, onClick }: { label: string; active: boolean; 
   return <button type="button" className={active ? "active" : ""} aria-pressed={active} onClick={onClick}><ArchitectureIcon name="tree" /><span>{label}</span></button>;
 }
 
-function InspectorRow({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function InspectorRow({ label, value, unit = "mm", onChange }: { label: string; value: number; unit?: "mm" | "°"; onChange: (value: number) => void }) {
   const testId = `architecture-inspector-${label.toLowerCase().replaceAll(" ", "-")}`;
-  return <label><span>{label}</span><div><input data-testid={testId} type="number" inputMode="decimal" value={value} step="1" onChange={(event) => onChange(Number(event.target.value))} /><small>mm</small></div></label>;
+  return <label><span>{label}</span><div><input data-testid={testId} type="number" inputMode="decimal" value={value} step={unit === "°" ? "any" : "1"} onChange={(event) => onChange(Number(event.target.value))} /><small>{unit}</small></div></label>;
 }
