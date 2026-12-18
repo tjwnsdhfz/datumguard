@@ -9,6 +9,8 @@ DatumGuard reopens generated CAD files to check their geometry against the desig
 | [01 · Open corner](https://datumguard-tjwnsdhfz.vercel.app/try) | A 300 mm gap breaks the perimeter. Look for `DG_ARCH_EXTERIOR_OPEN`. Export is blocked. |
 | [02 · Closed corner](https://datumguard-tjwnsdhfz.vercel.app/try) | The perimeter closes. Check the 96 m² result and download the sample ZIP. |
 
+[Run the Python examples](examples/README.md) · [DXF wall centerline](examples/dxf_check.py) · [STEP hole position](examples/step_check.py) · [IFC maintenance zones](examples/ifc_check.py) · [파이썬 예제 실행법](examples/README.md)
+
 **What should we catch next?** [Describe a CAD error in Discussions](https://github.com/tjwnsdhfz/datumguard/discussions) with a small, non-sensitive example. If this check helped you, star the project to find it again.
 
 두 예제의 **검사** 버튼을 눌러 결과를 비교해 보세요. 정상 도면은 DXF와 검증 결과를 내려받을 수 있습니다. [다음에 검증했으면 하는 오류](https://github.com/tjwnsdhfz/datumguard/discussions)를 남겨주세요. 실제 고객 도면이나 개인정보는 올리지 마세요.

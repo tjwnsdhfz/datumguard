@@ -1,0 +1,46 @@
+# Three CAD checks you can reproduce
+
+[Try the floor plan in your browser](https://datumguard-tjwnsdhfz.vercel.app/try) · [설치 없이 벽 끊김 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try)
+
+Each example uses synthetic files from this repository. It compares a baseline with a deliberate change, prints the differences and checks the expected results with assertions. Use the local commands below to run the full comparisons. No API key or commercial CAD software is needed.
+
+## Run one example
+
+Install [uv](https://docs.astral.sh/uv/), then run these commands in a terminal. The first run downloads Python and the locked CAD dependencies if needed.
+
+```sh
+git clone --depth 1 https://github.com/tjwnsdhfz/datumguard.git
+cd datumguard
+uv sync --frozen --no-dev --python 3.12
+uv run --frozen --no-dev python examples/dxf_check.py
+```
+
+For STEP or IFC, replace the last command with the corresponding command below. Run from the repository root with assertions enabled. The examples use local fixtures and do not upload your drawings.
+
+### [DXF · Is it just the re-save?](dxf_check.py)
+
+A 300 mm gap in a 12 × 8 m plan blocks export. The script explicitly revises the north wall endpoint and checks the exported DXF hash and 96 m² gross area. Then ezdxf saves the same geometry again. That control passes. Moving just the wall centerline by 300 mm while retaining the reviewed input triggers `DG_ARCH_WALL_CENTERLINE_MISMATCH`.
+
+Try changing the second offset in `(0, 300)` to `10` mm. The reader still compares against the original closed plan. This check expects the layers and metadata written by DatumGuard.
+
+### [STEP · Can volume hide a misplaced hole?](step_check.py)
+
+```sh
+uv run --frozen --no-dev python examples/step_check.py
+```
+
+The test changes only the writer input for one hole from −45 to −43 mm along X. CadQuery writes the STEP and a separate process reopens it with the same underlying geometry kernel. Both parts are valid single solids with a 120 × 80 × 8 mm bounding box and equal volume within 0.000001 mm³. Only the first passes all 15 dimension checks. The second fails `mount-a-center-x` and the service withholds the deliverables.
+
+### [IFC · Which objects enter a maintenance zone?](ifc_check.py)
+
+```sh
+uv run --frozen --no-dev python examples/ifc_check.py
+```
+
+IfcOpenShell reads three synthetic IFC4 revisions. Each run screens 96 pairs. The expected counts are 0 → 2 → 0. The middle revision flags a pipe segment and a valve. The script compares the actual pairs of GlobalIds against the reference data. Axis-aligned bounding boxes can overestimate overlap, especially for diagonal objects. Confirm candidates with detailed geometry before making design decisions.
+
+## Share a result
+
+[Report a discrepancy or suggest another case](https://github.com/tjwnsdhfz/datumguard/discussions). Include the script name, software versions, changed value, expected result and actual output. Please use a small synthetic example and omit private files and project details.
+
+합성 예제로 DXF 벽 중심선, STEP 구멍 위치, IFC 유지관리 공간을 검사합니다. IFC는 경계 상자가 겹치는 후보를 찾는 단계입니다. 실행 결과를 공유할 때는 예제 이름, 사용 버전, 바꾼 값, 예상 결과와 실제 결과만 남겨 주세요. 고객 도면이나 개인 정보는 올리지 마세요.
