@@ -16,6 +16,7 @@ from .frame_models import (
     StructuralFrameContract,
 )
 from .frame_solver import FrameSolverError, solve_frame
+from .intent_guard import apply_intent_guard
 from .models import (
     ContractStatus,
     ErrorInfo,
@@ -270,7 +271,7 @@ def validate_frame_contract(
                 )
             )
     status = ContractStatus.READY if not violations else ContractStatus.INFEASIBLE
-    return FrameContractValidationResponse(
+    result = FrameContractValidationResponse(
         status=status,
         contract_hash=contract_hash,
         violations=violations,
@@ -289,6 +290,8 @@ def validate_frame_contract(
         ],
         normalized_contract=normalized,
     )
+    apply_intent_guard(result, contract.intent_text)
+    return result
 
 
 def _passes(actual: float, limit: float) -> bool:

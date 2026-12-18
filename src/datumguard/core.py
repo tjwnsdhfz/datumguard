@@ -24,6 +24,15 @@ MM_PER_INCH = 25.4
 HASH_GRID_MM = 0.001
 
 
+def within_dimension_tolerance(deviation: float, lower: float, upper: float) -> bool:
+    """Compare mm offsets without silently widening a specified manufacturing interval."""
+    if lower == upper == 0:
+        # Preserve the v1 nominal-only DXF comparison resolution.
+        lower, upper = -HASH_GRID_MM, HASH_GRID_MM
+    # Floating-point noise at an inclusive endpoint, not another drawing grid step.
+    return lower - 1e-9 <= deviation <= upper + 1e-9
+
+
 class GeometryError(ValueError):
     """Raised when a contract cannot produce valid canonical geometry."""
 

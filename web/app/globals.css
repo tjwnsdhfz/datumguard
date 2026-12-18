@@ -65,6 +65,9 @@ input:focus,select:focus,textarea:focus { border-color:var(--green); box-shadow:
 .inline-status { display:flex; gap:10px; align-items:flex-start; margin-top:14px; padding:11px 12px; font-size:12px; }
 .inline-status.pass { background:#e6f2ed; color:var(--green-dark); }
 .inline-status.warn { background:#fff3df; color:#795019; }
+.note-review { flex-direction:column; }
+.note-matches { display:flex; gap:6px; flex-wrap:wrap; max-width:100%; align-items:center; }
+.note-matches button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .inline-status strong { font:500 11px "DM Mono"; text-transform:uppercase; }
 .preview-column { min-width:0; }
 .preview-sticky { position:sticky; top:102px; border:1px solid #cbd7d1; background:#edf1ed; padding:18px; }

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import math
-import re
 import uuid
 from dataclasses import dataclass
 from itertools import combinations
@@ -13,13 +12,16 @@ from ezdxf.lldxf.const import DXFError
 from .artifacts import GeneratedDrawing, build_verified_bundle, generate_drawing, render_svg
 from .core import (
     GeometryError,
+    compute_artifact_hash,
     compute_contract_hash,
     expand_features,
     feature_geometry,
     get_numeric_path,
     normalize_to_mm,
     outline_geometry,
+    within_dimension_tolerance,
 )
+from .intent_guard import apply_intent_guard, guard_draft_intent
 from .models import (
     ArtifactStatus,
     ContractStatus,
@@ -246,7 +248,8 @@ def validate_contract(contract: DesignContract) -> ContractValidationResponse:
                 details={"field": "manufacturing_profile.confirmed_by_user"},
             )
         )
-        status = ContractStatus.NEEDS_CONFIRMATION
+        if status == ContractStatus.READY:
+            status = ContractStatus.NEEDS_CONFIRMATION
 
     entity_ids = {normalized.outline.id, *(feature.id for feature in normalized.features)}
     for constraint in normalized.constraints:
@@ -288,8 +291,8 @@ def validate_contract(contract: DesignContract) -> ContractValidationResponse:
             status = ContractStatus.INFEASIBLE
             continue
         deviation = actual - dimension.target
-        if dimension.locked and not (
-            dimension.tolerance_lower - 0.001 <= deviation <= dimension.tolerance_upper + 0.001
+        if dimension.locked and not within_dimension_tolerance(
+            deviation, dimension.tolerance_lower, dimension.tolerance_upper
         ):
             violations.append(
                 Violation(
@@ -359,7 +362,7 @@ def validate_contract(contract: DesignContract) -> ContractValidationResponse:
         )
         status = ContractStatus.INFEASIBLE
 
-    return ContractValidationResponse(
+    result = ContractValidationResponse(
         status=status,
         contract_hash=contract_hash,
         violations=violations,
@@ -372,39 +375,15 @@ def validate_contract(contract: DesignContract) -> ContractValidationResponse:
         ],
         normalized_contract=normalized,
     )
+    apply_intent_guard(result, contract.intent_text)
+    return result
 
 
 def draft_contract(
     contract: DesignContract, intent_text: str | None = None
 ) -> ContractValidationResponse:
     result = validate_contract(contract)
-    text = (intent_text or contract.intent_text or "").strip()
-    ambiguous_tokens = [
-        token
-        for token in ("대략", "적당", "알아서", "정도", "about", "roughly", "approximately")
-        if token.lower() in text.lower()
-    ]
-    numeric_mentions = re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?\s*(?:mm|cm|m|inch|in)?", text)
-    if text and (ambiguous_tokens or numeric_mentions):
-        result.status = ContractStatus.NEEDS_CONFIRMATION
-        result.violations.append(
-            Violation(
-                code="DG_NEEDS_CONFIRMATION",
-                message="자연어 조건은 수치·단위를 폼 필드에 확정한 뒤 적용할 수 있습니다.",
-                details={
-                    "ambiguous_tokens": ambiguous_tokens,
-                    "numeric_mentions": numeric_mentions,
-                    "action": "Confirm values in structured form; no values were inferred.",
-                },
-            )
-        )
-    result.evidence.append(
-        Evidence(
-            type="intent_boundary",
-            source="requirements_compiler_guard",
-            details={"geometry_modified": False, "text_present": bool(text)},
-        )
-    )
+    guard_draft_intent(result, contract.intent_text, intent_text)
     return result
 
 
@@ -412,9 +391,10 @@ def generate_only(contract: DesignContract) -> GenerationResponse:
     validation = validate_contract(contract)
     if validation.status != ContractStatus.READY or validation.normalized_contract is None:
         raise ServiceFailure(
-            "DG_CONTRACT_INFEASIBLE"
-            if validation.status == ContractStatus.INFEASIBLE
-            else "DG_CONTRACT_UNDER_CONSTRAINED",
+            {
+                ContractStatus.INFEASIBLE: "DG_CONTRACT_INFEASIBLE",
+                ContractStatus.NEEDS_CONFIRMATION: "DG_NEEDS_CONFIRMATION",
+            }.get(validation.status, "DG_CONTRACT_UNDER_CONSTRAINED"),
             "Contract가 drawing generation 준비 상태가 아닙니다.",
             {
                 "status": validation.status.value,
@@ -439,6 +419,15 @@ def verify_only(
     validation = validate_contract(contract)
     if validation.normalized_contract is None:
         raise ServiceFailure("DG_INPUT_INVALID", "Contract normalization failed.", {})
+    if validation.status != ContractStatus.READY:
+        return VerificationResult(
+            status=RunStatus.FAILED,
+            contract_hash=validation.contract_hash,
+            artifact_hash=compute_artifact_hash(dxf_bytes),
+            measurements=[],
+            violations=validation.violations,
+            evidence=validation.evidence,
+        )
     try:
         return verify_dxf(
             validation.normalized_contract,

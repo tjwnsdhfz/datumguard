@@ -13,6 +13,10 @@ DatumGuard는 요구사항을 versioned contract로 잠그고 저장된 DXF·STE
 검증된 파일만 내보내는 오픈소스 Engineering Design Assurance 도구입니다.
 **Fail-closed verification for AI-assisted CAD workflows.**
 
+[에이전트로 DXF 검토하기](docs/quality/agent-workflow-2026-12-18.md) ·
+별도 AI API 키 없이 실제 MCP 연결을 시험합니다. 플레이트·건축·배관의 DXF를 다시 읽고,
+검토한 설계와 파일이 모두 일치할 때만 저장하는 예제를 제공합니다.
+
 [2026-10-28 품질·취약점 검토](docs/quality/review-2026-10-28.md): CAD/MCP 비교군의 설치·검증 기준,
 수정한 결함, 재현 명령과 남은 개선 항목을 확인할 수 있습니다.
 

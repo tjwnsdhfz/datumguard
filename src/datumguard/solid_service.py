@@ -298,6 +298,17 @@ def _build_bundle(
 
 def run_solid_design(contract: SolidPartContract) -> SolidRunResponse:
     contract_hash = compute_solid_contract_hash(contract)
+    if contract.contract_hash is not None and contract.contract_hash != contract_hash:
+        return SolidRunResponse(
+            status=RunStatus.FAILED,
+            contract_hash=contract_hash,
+            violations=[
+                Violation(
+                    code="DG_CONTRACT_HASH_MISMATCH",
+                    message="STEP 설계와 contract_hash가 다릅니다. 변경을 확인하세요.",
+                )
+            ],
+        )
     try:
         writer_result = run_cad_worker(
             {

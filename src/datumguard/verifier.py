@@ -15,7 +15,7 @@ from shapely.geometry import Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from .artifacts import DXF_LAYERS, XDATA_APP_ID
-from .core import compute_artifact_hash
+from .core import compute_artifact_hash, within_dimension_tolerance
 from .dxf_planar import supports_flat_xy
 from .models import (
     CircularPattern,
@@ -320,9 +320,8 @@ def _dimension_measurements(
             )
             continue
         deviation = actual - dimension.target
-        passed = (
-            deviation >= dimension.tolerance_lower - VERIFY_EPSILON_MM
-            and deviation <= dimension.tolerance_upper + VERIFY_EPSILON_MM
+        passed = within_dimension_tolerance(
+            deviation, dimension.tolerance_lower, dimension.tolerance_upper
         )
         measurement = Measurement(
             measurement_id=f"measurement-{dimension.id}",

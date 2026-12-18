@@ -1,8 +1,10 @@
 # DatumGuard Prompt Design
 
-> 구현 상태 (2026-10-28): 이 문서는 향후 LLM Requirements Compiler의 설계 명세다.
-> 현재 `service.draft_contract`는 정규식 기반의 보수적인 모호성·숫자 guard이며 실제 API는
-> `ContractValidationResponse`를 반환한다. 아래 `ContractDraftResult`, evidence citation 검증,
+> 구현 상태 (2026-12-18): 이 문서는 향후 LLM Requirements Compiler의 설계 명세다.
+> 현재 `intent_guard`는 정규식 기반이며 플레이트·건축·배관·프레임의 미확정 메모를 차단한다.
+> 플레이트 draft API는 `ContractValidationResponse`를 반환한다. 감지한 원문 범위는
+> `DG_NEEDS_CONFIRMATION.details.spans`의 Unicode 코드 포인트 [start, end)다.
+> [실행 절차와 한계](quality/agent-workflow-2026-12-18.md)를 참조한다. 아래 `ContractDraftResult`, 전체 LLM citation 검증,
 > prompt versioning은 아직 런타임에 구현되지 않았다. 동일한 모호성 문형의 숫자를 바꾸는
 > 50개 회귀 테스트는 존재하지만, 다양한 실제 요청에 대한 50문항 compiler 평가는 완료되지 않았다.
 > 사용자는 구조화 폼으로 치수와 좌표를 입력하고 독립 verifier로 결과를 확인할 수 있다.

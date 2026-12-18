@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.resources.types import TextResource
+from mcp.types import ToolAnnotations
+from pydantic import AnyUrl, Field, ValidationError
 
 from .architecture_models import ArchitecturalPlanContract
 from .architecture_service import (
@@ -31,6 +35,7 @@ from .frame_roundtrip_service import FrameRhinoRoundTripResponse, run_frame_rhin
 from .frame_service import propose_frame_repair, run_frame_design, validate_frame_contract
 from .frame_solver import FrameSolverError, solve_frame
 from .frame_surrogate import predict_frame_surrogate
+from .intent_guard import guard_draft_intent
 from .models import DesignContract, RepairProposal, Violation
 from .piping_models import PipingPlanContract
 from .piping_service import (
@@ -41,6 +46,7 @@ from .piping_service import (
 )
 from .repair import RepairRejected
 from .service import (
+    ServiceFailure,
     apply_repair,
     compare_contracts,
     draft_contract,
@@ -56,9 +62,13 @@ from .solid_service import run_solid_design
 mcp = FastMCP(
     "DatumGuard",
     instructions=(
-        "Use structured DesignContract inputs. Never infer missing numbers, units, datum, or "
-        "tolerances. Only a passed independent DXF verification may produce an export bundle. "
-        "Structural-frame results are screening evidence, never a safety certification."
+        "Read datumguard://schema/<kind> for the exact contract. Plate uses plate_panel "
+        "without a design_kind field. Never infer numbers, units, datum, or tolerances. "
+        "Check design_contract_draft first; stop on unresolved notes or non-ready status. "
+        "To check a new DXF without moving binary data, use drawing_generate with "
+        "verify_in_memory=true. Only drawing_verify checks user-supplied DXF bytes. "
+        "Get approval before export_bundle; bind it to both reviewed hashes. "
+        "Frame results are screening evidence, never a safety certification."
     ),
     log_level="WARNING",
 )
@@ -69,6 +79,35 @@ PublicContract = (
 )
 
 MAX_DXF_VERIFY_BYTES = 6_000_000
+READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+WRITE_BUNDLE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
+ContractInput = Annotated[
+    dict[str, Any],
+    Field(
+        description="Full contract. See datumguard://schema/{kind}. Omit design_kind for plate; "
+        "otherwise use architectural_plan, piping_plan or structural_frame. "
+        "Supply units, XY datum for 2D drawings and both tolerances explicitly."
+    ),
+]
+Sha256 = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+
+# Serve generated schemas locally rather than copying five large definitions into every tool.
+for _kind, _model in (
+    ("plate_panel", DesignContract),
+    ("architectural_plan", ArchitecturalPlanContract),
+    ("piping_plan", PipingPlanContract),
+    ("structural_frame", StructuralFrameContract),
+    ("solid_part", SolidPartContract),
+):
+    mcp.add_resource(
+        TextResource(
+            uri=AnyUrl(f"datumguard://schema/{_kind}"),
+            name=_model.__name__,
+            description=f"{_kind} JSON Schema. Defaults do not confirm missing inputs.",
+            mime_type="application/schema+json",
+            text=json.dumps(_model.model_json_schema(), ensure_ascii=False, separators=(",", ":")),
+        )
+    )
 
 
 class PayloadError(ValueError):
@@ -150,6 +189,82 @@ def _base_envelope(contract_hash: str, *, status: str = "ready") -> dict[str, An
     }
 
 
+def _input_problem(contract: dict[str, Any]) -> dict[str, Any] | None:
+    """MCP callers must not turn Pydantic defaults into user-confirmed CAD decisions."""
+    missing = []
+    if "units" not in contract:
+        missing.append("units")
+    if contract.get("design_kind") not in ("structural_frame", "solid_part"):
+        datum = contract.get("datum")
+        if not isinstance(datum, dict):
+            missing.append("datum")
+        else:
+            missing.extend(
+                f"datum.{name}"
+                for name in ("origin", "x_axis", "y_axis", "plane")
+                if name not in datum
+            )
+        dimensions = contract.get("dimensions")
+        if not missing and (dimensions == [] or "dimensions" not in contract):
+            return _input_failure(
+                "DG_CONTRACT_UNDER_CONSTRAINED", ["dimensions"], "under_constrained"
+            )
+        if isinstance(dimensions, list):
+            for i, item in enumerate(dimensions[:250]):
+                if isinstance(item, dict):
+                    missing.extend(
+                        f"dimensions.{i}.{name}"
+                        for name in ("tolerance_lower", "tolerance_upper")
+                        if name not in item
+                    )
+    elif contract.get("design_kind") == "solid_part" and "tolerance_mm" not in contract:
+        missing.append("tolerance_mm")
+    if not missing:
+        return None
+    return _input_failure("DG_NEEDS_CONFIRMATION", missing, "needs_confirmation")
+
+
+def _input_failure(code: str, fields: list[str], status: str) -> dict[str, Any]:
+    message = {
+        "DG_NEEDS_CONFIRMATION": "Confirm missing values in the form.",
+        "DG_REVIEW_MISMATCH": "The drawing has changed. Review it again before export.",
+    }.get(code, "Correct the listed fields using the contract schema; no drawing was approved.")
+    details = {"fields": fields[:32], "field_count": len(fields)}
+    return {
+        **_base_envelope("sha256:unavailable", status=status),
+        "normalized_contract": None,
+        "violations": [
+            Violation(code=code, message=message, details=details).model_dump(mode="json")
+        ],
+        "error": {
+            "code": code,
+            "message": message,
+            "details": details,
+            "correlation_id": "mcp-contract-input",
+        },
+    }
+
+
+def _checked_input(contract: dict[str, Any]) -> PublicContract | dict[str, Any]:
+    if "design_kind" in contract and contract["design_kind"] not in (
+        "architectural_plan",
+        "piping_plan",
+        "structural_frame",
+    ):
+        return _input_failure("DG_INPUT_INVALID", ["design_kind"], "infeasible")
+    if problem := _input_problem(contract):
+        return problem
+    try:
+        return _contract(contract)
+    except ValidationError as exc:
+        # Do not echo the full user input or traceback in a tool reply.
+        fields = [
+            ".".join(map(str, error["loc"])) or "contract"
+            for error in exc.errors(include_input=False, include_context=False)
+        ]
+        return _input_failure("DG_INPUT_INVALID", fields, "infeasible")
+
+
 def _frame_tool_unsupported(
     contract: StructuralFrameContract,
     *,
@@ -171,30 +286,42 @@ def _frame_tool_unsupported(
     return result
 
 
-@mcp.tool(description="Draft a contract without inferring ambiguous numbers or units.")
+@mcp.tool(
+    annotations=READ_ONLY,
+    description="Check form values and optional prose. On "
+    "needs_confirmation, present cited values to the user; never invent or discard them.",
+)
 def design_contract_draft(
-    contract: dict[str, Any],
-    intent_text: str | None = None,
+    contract: ContractInput,
+    intent_text: Annotated[str, Field(max_length=2000)] | None = None,
 ) -> dict[str, Any]:
-    source = _contract(contract)
+    if intent_text is not None and len(intent_text) > 2000:
+        return _input_failure("DG_INPUT_INVALID", ["intent_text"], "infeasible")
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
     if isinstance(source, StructuralFrameContract):
-        if intent_text is not None:
-            source = source.model_copy(update={"intent_text": intent_text})
-        return validate_frame_contract(source).model_dump(mode="json")
+        frame = validate_frame_contract(source)
+        guard_draft_intent(frame, source.intent_text, intent_text)
+        return frame.model_dump(mode="json")
     if isinstance(source, ArchitecturalPlanContract):
-        if intent_text is not None:
-            source = source.model_copy(update={"intent_text": intent_text})
-        return validate_architecture_contract(source).model_dump(mode="json")
+        architecture = validate_architecture_contract(source)
+        guard_draft_intent(architecture, source.intent_text, intent_text)
+        return architecture.model_dump(mode="json")
     if isinstance(source, PipingPlanContract):
-        if intent_text is not None:
-            source = source.model_copy(update={"intent_text": intent_text})
-        return validate_piping_contract(source).model_dump(mode="json")
+        piping = validate_piping_contract(source)
+        guard_draft_intent(piping, source.intent_text, intent_text)
+        return piping.model_dump(mode="json")
     return draft_contract(source, intent_text).model_dump(mode="json")
 
 
-@mcp.tool(description="Normalize and validate a DesignContract for deterministic generation.")
-def design_contract_validate(contract: dict[str, Any]) -> dict[str, Any]:
-    source = _contract(contract)
+@mcp.tool(
+    annotations=READ_ONLY, description="Validate a structured contract; ready is not DXF approval."
+)
+def design_contract_validate(contract: ContractInput) -> dict[str, Any]:
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
     if isinstance(source, StructuralFrameContract):
         return validate_frame_contract(source).model_dump(mode="json")
     if isinstance(source, ArchitecturalPlanContract):
@@ -204,39 +331,75 @@ def design_contract_validate(contract: dict[str, Any]) -> dict[str, Any]:
     return validate_contract(source).model_dump(mode="json")
 
 
-@mcp.tool(description="Generate an unverified R2013 DXF and SVG preview.")
-def drawing_generate(contract: dict[str, Any]) -> dict[str, Any]:
-    source = _contract(contract)
+@mcp.tool(
+    annotations=READ_ONLY,
+    description="Generate R2013 DXF and SVG (unverified by default). "
+    "Set verify_in_memory=true for independent remeasurement without returning large files. "
+    "No repair, no writes. Only use export_bundle after reviewing measurements.",
+)
+def drawing_generate(contract: ContractInput, verify_in_memory: bool = False) -> dict[str, Any]:
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
     if isinstance(source, StructuralFrameContract):
         return _frame_tool_unsupported(source, tool_name="drawing_generate")
-    if isinstance(source, ArchitecturalPlanContract):
-        return generate_architecture_only(source).model_dump(mode="json")
-    if isinstance(source, PipingPlanContract):
-        return generate_piping_only(source).model_dump(mode="json")
-    return generate_only(source).model_dump(mode="json")
+    try:
+        drawing = (
+            generate_architecture_only(source)
+            if isinstance(source, ArchitecturalPlanContract)
+            else generate_piping_only(source)
+            if isinstance(source, PipingPlanContract)
+            else generate_only(source)
+        )
+    except ServiceFailure as exc:
+        # Preserve actionable diagnostics and the original contract status.
+        if "status" not in exc.details:
+            raise
+        return cast(dict[str, Any], design_contract_validate(contract))
+    if not verify_in_memory:
+        return drawing.model_dump(mode="json")
+    checked = cast(dict[str, Any], drawing_verify(contract, drawing.dxf_base64))
+    if checked["status"] == "passed" and (
+        checked["contract_hash"] != drawing.contract_hash
+        or checked["artifact_hash"] != drawing.artifact_hash
+    ):
+        return _input_failure(
+            "DG_VERIFICATION_HASH_MISMATCH", ["artifact_hash"], "failed_verification"
+        )
+    return checked
 
 
-@mcp.tool(description="Independently re-read and remeasure serialized DXF bytes.")
-def drawing_verify(contract: dict[str, Any], dxf_base64: str) -> dict[str, Any]:
+@mcp.tool(
+    annotations=READ_ONLY,
+    description="Independently re-read supplied DXF bytes (up to "
+    "6,000,000 decoded bytes). Never substitute a newly generated file for an uploaded one.",
+)
+def drawing_verify(contract: ContractInput, dxf_base64: str) -> dict[str, Any]:
     try:
         dxf_bytes = _decode_payload(dxf_base64, max_bytes=MAX_DXF_VERIFY_BYTES)
     except PayloadError as exc:
         return _payload_error(exc)
-    source = _contract(contract)
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
     if isinstance(source, StructuralFrameContract):
         return _frame_tool_unsupported(source, tool_name="drawing_verify")
-    if isinstance(source, ArchitecturalPlanContract):
-        return verify_architecture_only(source, dxf_bytes).as_dict()
-    if isinstance(source, PipingPlanContract):
-        return verify_piping_only(source, dxf_bytes).as_dict()
-    return verify_only(source, dxf_bytes).as_dict()
+    try:
+        if isinstance(source, ArchitecturalPlanContract):
+            return verify_architecture_only(source, dxf_bytes).as_dict()
+        if isinstance(source, PipingPlanContract):
+            return verify_piping_only(source, dxf_bytes).as_dict()
+        return verify_only(source, dxf_bytes).as_dict()
+    except ServiceFailure as exc:
+        return _input_failure(exc.code, ["dxf_base64"], "failed_verification")
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Audit an immutable DXF, STEP, or IFC artifact. This is informational and never "
         "grants fabrication approval without an explicit contract."
-    )
+    ),
 )
 def artifact_audit(filename: str, content_base64: str) -> dict[str, Any]:
     try:
@@ -247,10 +410,11 @@ def artifact_audit(filename: str, content_base64: str) -> dict[str, Any]:
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Compare two immutable CAD artifact revisions by DXF geometry fingerprints, STEP "
         "kernel measurements, or IFC GlobalIds."
-    )
+    ),
 )
 def artifact_compare(
     baseline_filename: str,
@@ -272,24 +436,41 @@ def artifact_compare(
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Generate a constrained mounting plate, angle bracket, or flange STEP file, reopen "
         "the serialized STEP with OpenCascade, and return an approved bundle only on pass."
-    )
+    ),
 )
 def solid_generate_verify(contract: dict[str, Any]) -> dict[str, Any]:
-    parsed = SolidPartContract.model_validate(contract)
+    if problem := _input_problem({**contract, "design_kind": "solid_part"}):
+        return problem
+    try:
+        parsed = SolidPartContract.model_validate(contract)
+    except ValidationError as exc:
+        return _input_failure(
+            "DG_INPUT_INVALID",
+            [
+                ".".join(map(str, error["loc"])) or "contract"
+                for error in exc.errors(include_input=False, include_context=False)
+            ],
+            "infeasible",
+        )
     return run_solid_design(parsed).model_dump(mode="json")
 
 
-@mcp.tool(description="Propose bounded changes to declared free parameters only.")
+@mcp.tool(
+    annotations=READ_ONLY, description="Propose bounded changes to declared free parameters only."
+)
 def repair_propose(
-    contract: dict[str, Any],
+    contract: ContractInput,
     violations: list[dict[str, Any]],
     iteration: int = 1,
 ) -> dict[str, Any]:
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
     parsed = [Violation.model_validate(item) for item in violations]
-    source = _contract(contract)
     if isinstance(source, StructuralFrameContract):
         return cast(dict[str, Any], frame_repair_propose(contract))
     if isinstance(source, ArchitecturalPlanContract):
@@ -329,12 +510,17 @@ def repair_propose(
     return result
 
 
-@mcp.tool(description="Apply an accepted repair after enforcing locked/free policy.")
+@mcp.tool(
+    annotations=READ_ONLY,
+    description="Apply an accepted repair after enforcing locked/free policy.",
+)
 def repair_apply(
-    contract: dict[str, Any],
+    contract: ContractInput,
     proposal: dict[str, Any],
 ) -> dict[str, Any]:
-    source = _contract(contract)
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
     parsed = RepairProposal.model_validate(proposal)
     if isinstance(source, StructuralFrameContract):
         result = _frame_tool_unsupported(source, tool_name="repair_apply")
@@ -427,7 +613,10 @@ def _collection_diff(
     return collections
 
 
-@mcp.tool(description="Compare two contract revisions by public dimension and feature IDs.")
+@mcp.tool(
+    annotations=READ_ONLY,
+    description="Compare two contract revisions by public dimension and feature IDs.",
+)
 def drawing_compare(
     baseline: dict[str, Any],
     candidate: dict[str, Any],
@@ -508,66 +697,78 @@ def drawing_compare(
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Run deterministic 2D structural-frame screening and return solver evidence. "
         "The result is engineering triage, not a structural-safety certification."
-    )
+    ),
 )
 def frame_analyze(
     contract: dict[str, Any],
     auto_repair: bool = False,
 ) -> dict[str, Any]:
+    if "units" not in contract:
+        return _input_failure("DG_NEEDS_CONFIRMATION", ["units"], "needs_confirmation")
     source = StructuralFrameContract.model_validate(contract)
     return run_frame_design(source, auto_repair=auto_repair).model_dump(mode="json")
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Normalize a strict Rhino/Grasshopper frame exchange into millimetres without "
         "inferring units, datum, or topology."
-    )
+    ),
 )
 def frame_rhino_adapt(exchange: dict[str, Any]) -> dict[str, Any]:
     return adapt_rhino_frame_exchange(exchange).model_dump(mode="json")
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Normalize a Rhino/Grasshopper frame exchange, preserve source object IDs, run "
         "deterministic screening, serialize and independently reopen DXF, and return a "
         "bundle only when every identity and verification gate passes."
-    )
+    ),
 )
 def frame_rhino_roundtrip(exchange: RhinoFrameExchange) -> FrameRhinoRoundTripResponse:
     return run_frame_rhino_roundtrip(exchange)
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Generate a structural-frame DXF, reopen it independently, remeasure all entities, "
         "and combine that evidence with deterministic frame screening."
-    )
+    ),
 )
 def frame_dxf_generate_verify(contract: dict[str, Any]) -> dict[str, Any]:
+    if "units" not in contract:
+        return _input_failure("DG_NEEDS_CONFIRMATION", ["units"], "needs_confirmation")
     source = StructuralFrameContract.model_validate(contract)
     return run_frame_cad_assurance(source).model_dump(mode="json")
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Run the advisory GraphSAGE ensemble. OOD or uncertainty returns REVIEW_REQUIRED; "
         "this tool never grants engineering approval."
-    )
+    ),
 )
 def frame_surrogate_predict(contract: dict[str, Any]) -> dict[str, Any]:
+    if "units" not in contract:
+        return _input_failure("DG_NEEDS_CONFIRMATION", ["units"], "needs_confirmation")
     source = StructuralFrameContract.model_validate(contract)
     return predict_frame_surrogate(source).model_dump(mode="json")
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Return immutable NumPy-versus-OpenSeesPy parity evidence packaged with DatumGuard."
-    )
+    ),
 )
 def frame_opensees_parity_evidence() -> dict[str, Any]:
     try:
@@ -582,12 +783,15 @@ def frame_opensees_parity_evidence() -> dict[str, Any]:
 
 
 @mcp.tool(
+    annotations=READ_ONLY,
     description=(
         "Recompute a structural frame and propose bounded changes to declared free section "
         "properties. The proposal is not applied and is not safety approval."
-    )
+    ),
 )
 def frame_repair_propose(contract: dict[str, Any]) -> dict[str, Any]:
+    if "units" not in contract:
+        return _input_failure("DG_NEEDS_CONFIRMATION", ["units"], "needs_confirmation")
     source = StructuralFrameContract.model_validate(contract)
     validation = validate_frame_contract(source)
     if validation.status.value != "ready":
@@ -640,13 +844,37 @@ def frame_repair_propose(contract: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-@mcp.tool(description="Regenerate, independently verify, and write an approved bundle locally.")
+@mcp.tool(
+    annotations=WRITE_BUNDLE,
+    description="Writes or replaces a ZIP in the user-approved "
+    "workspace after fresh verification. For reviewed output supply BOTH hashes from "
+    "drawing_generate(verify_in_memory=true). A different revision or DXF blocks the write.",
+)
 def export_bundle(
-    contract: dict[str, Any],
+    contract: ContractInput,
     workspace: str,
     auto_repair: bool = True,
+    expected_contract_hash: Sha256 | None = None,
+    expected_artifact_hash: Sha256 | None = None,
 ) -> dict[str, Any]:
-    source = _contract(contract)
+    if not workspace.strip():
+        return _input_failure("DG_INPUT_INVALID", ["workspace"], "infeasible")
+    if (expected_contract_hash is None) != (expected_artifact_hash is None):
+        return _input_failure(
+            "DG_NEEDS_CONFIRMATION",
+            [
+                "expected_contract_hash"
+                if expected_contract_hash is None
+                else "expected_artifact_hash"
+            ],
+            "needs_confirmation",
+        )
+    source = _checked_input(contract)
+    if isinstance(source, dict):
+        return source
+    if expected_contract_hash is not None:
+        # An already reviewed drawing must never be repaired into a different one.
+        auto_repair = False
     if isinstance(source, StructuralFrameContract):
         frame_response = run_frame_design(source, auto_repair=False)
         result = _frame_tool_unsupported(source, tool_name="export_bundle")
@@ -672,6 +900,23 @@ def export_bundle(
     if result["status"] != "passed" or result["bundle_base64"] is None:
         return result
 
+    if expected_contract_hash is not None:
+        mismatches = [
+            field
+            for field, expected in (
+                ("contract_hash", expected_contract_hash),
+                ("artifact_hash", expected_artifact_hash),
+            )
+            if result[field] != expected
+        ]
+        if mismatches:
+            blocked = _input_failure("DG_REVIEW_MISMATCH", mismatches, "failed_verification")
+            blocked["contract_hash"] = result["contract_hash"]
+            blocked["artifact_hash"] = result["artifact_hash"]
+            blocked["bundle_base64"] = None
+            blocked["bundle_path"] = None
+            return blocked
+
     root = Path(workspace).expanduser().resolve()
     bundle_path = _write_workspace_bundle(
         root,
@@ -683,7 +928,10 @@ def export_bundle(
     return result
 
 
-@mcp.tool(description="Report Rhino preview availability as secondary evidence only.")
+@mcp.tool(
+    annotations=READ_ONLY,
+    description="Report Rhino preview availability as secondary evidence only.",
+)
 def rhino_preview(
     contract_hash: str,
     artifact_hash: str,

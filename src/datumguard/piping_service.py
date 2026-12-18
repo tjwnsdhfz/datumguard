@@ -4,6 +4,8 @@ import base64
 import uuid
 from typing import Any
 
+from .core import compute_artifact_hash, within_dimension_tolerance
+from .intent_guard import apply_intent_guard
 from .models import ContractStatus, ErrorInfo, Evidence, RunStatus, Violation
 from .piping_artifacts import (
     build_verified_piping_bundle,
@@ -151,8 +153,8 @@ def validate_piping_contract(
             status = ContractStatus.INFEASIBLE
             continue
         deviation = actual - dimension.target
-        if dimension.locked and not (
-            dimension.tolerance_lower - 0.001 <= deviation <= dimension.tolerance_upper + 0.001
+        if dimension.locked and not within_dimension_tolerance(
+            deviation, dimension.tolerance_lower, dimension.tolerance_upper
         ):
             violations.append(
                 Violation(
@@ -219,7 +221,7 @@ def validate_piping_contract(
         )
         status = ContractStatus.INFEASIBLE
 
-    return PipingContractValidationResponse(
+    result = PipingContractValidationResponse(
         status=status,
         contract_hash=contract_hash,
         violations=violations,
@@ -236,13 +238,17 @@ def validate_piping_contract(
         ],
         normalized_contract=normalized,
     )
+    apply_intent_guard(result, contract.intent_text)
+    return result
 
 
 def generate_piping_only(contract: PipingPlanContract) -> PipingGenerationResponse:
     validation = validate_piping_contract(contract)
     if validation.status != ContractStatus.READY or validation.normalized_contract is None:
         raise ServiceFailure(
-            "DG_PIPE_CONTRACT_INFEASIBLE",
+            "DG_NEEDS_CONFIRMATION"
+            if validation.status == ContractStatus.NEEDS_CONFIRMATION
+            else "DG_PIPE_CONTRACT_INFEASIBLE",
             "PipingPlanContract is not ready for drawing generation.",
             {
                 "status": validation.status.value,
@@ -266,6 +272,16 @@ def verify_piping_only(
     validation = validate_piping_contract(contract)
     if validation.normalized_contract is None:
         raise ServiceFailure("DG_INPUT_INVALID", "Piping normalization failed.", {})
+    if validation.status != ContractStatus.READY:
+        return PipingVerificationResult(
+            status=RunStatus.FAILED,
+            contract_hash=validation.contract_hash,
+            artifact_hash=compute_artifact_hash(dxf_bytes),
+            measurements=[],
+            violations=validation.violations,
+            evidence=validation.evidence,
+            summary={"summary_source": "contract_validation", "dxf_reopened": False},
+        )
     try:
         return verify_piping_dxf(
             validation.normalized_contract,
@@ -314,7 +330,11 @@ def run_piping_design(contract: PipingPlanContract) -> PipingRunResponse:
             summary=_summary(normalized),
             timeline=timeline,
             error=ErrorInfo(
-                code="DG_PIPE_CONTRACT_INFEASIBLE",
+                code=(
+                    "DG_NEEDS_CONFIRMATION"
+                    if validation.status == ContractStatus.NEEDS_CONFIRMATION
+                    else "DG_PIPE_CONTRACT_INFEASIBLE"
+                ),
                 message="Official piping drawing generation requirements were not met.",
                 details={"contract_status": validation.status.value},
                 correlation_id=_correlation_id(),

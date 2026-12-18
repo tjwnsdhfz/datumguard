@@ -1,6 +1,70 @@
 import type { ArchitectureDraft } from "../app/architecture-workspace.tsx";
 
 export const MAX_PROJECT_BYTES = 1_048_576;
+export type LockedDimension = {
+  id: string;
+  path: string;
+  target: number;
+  tolerance_lower: number;
+  tolerance_upper: number;
+  locked: true;
+  source?: { kind: "form" | "intent_text"; ref: string } | null;
+};
+
+/** The Python verifier can independently remeasure these paths in millimetres. */
+export function projectMeasurements(draft: ArchitectureDraft): Map<string, number> {
+  const measurements = new Map<string, number>();
+  for (const wall of draft.walls) {
+    const prefix = `walls.${wall.id}.`;
+    measurements.set(prefix + "length", Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]));
+    measurements.set(prefix + "thickness", wall.thickness);
+    for (const end of ["start", "end"] as const) {
+      measurements.set(prefix + end + ".0", wall[end][0]);
+      measurements.set(prefix + end + ".1", wall[end][1]);
+    }
+  }
+  for (const opening of draft.openings) {
+    measurements.set(`openings.${opening.id}.width`, opening.width);
+    measurements.set(`openings.${opening.id}.offset`, opening.offset);
+  }
+  for (const column of draft.columns) {
+    const prefix = `columns.${column.id}.`;
+    measurements.set(prefix + "center.0", column.center[0]);
+    measurements.set(prefix + "center.1", column.center[1]);
+    measurements.set(prefix + "width", column.width);
+    measurements.set(prefix + "depth", column.depth);
+  }
+  return measurements;
+}
+
+export function projectIdAllocator(draft: ArchitectureDraft) {
+  const ids = new Set([
+    ...draft.grids, ...draft.walls, ...draft.openings, ...draft.columns, ...draft.roomSeeds,
+    ...(draft.dimensions ?? []),
+  ].map(item => item.id));
+  return (preferred: string) => {
+    let id = preferred;
+    for (let index = 1; ids.has(id); index++) id = `${preferred}-${index}`;
+    ids.add(id);
+    return id;
+  };
+}
+
+// Proposals are never sent to the verifier until explicitly accepted in the workbench.
+export function proposeProjectLocks(draft: ArchitectureDraft): LockedDimension[] {
+  if (draft.dimensions?.length) throw new Error("이미 고정된 기준 치수는 덮어쓸 수 없습니다.");
+  const nextId = projectIdAllocator(draft);
+  const locks: LockedDimension[] = [];
+  for (const [path, target] of projectMeasurements(draft)) {
+    if (/^walls\.[^.]+\.(start|end)\./.test(path)) continue;
+    locks.push({
+      id: nextId(`dim-project-${locks.length + 1}`), path, target,
+      tolerance_lower: -0.001, tolerance_upper: 0.001, locked: true,
+      source: { kind: "form", ref: path },
+    });
+  }
+  return locks;
+}
 const fail = (field: string): never => { throw new Error(`${field}: 올바른 작업 파일인지 확인해 주세요.`); };
 function object(value: unknown, field: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return fail(field);
@@ -31,6 +95,10 @@ export function parseArchitecture(source: string): ArchitectureDraft {
   const envelope = object(parsed, "작업 파일");
   if (envelope.format !== "datumguard-architecture" || envelope.version !== 1) fail("지원하지 않는 파일 버전");
   const draft = object(envelope.draft, "작업 내용");
+  if (["constraints", "free_parameters", "freeParameters", "datum", "units", "intent_text",
+    "intentText", "contract_hash", "contractHash"].some(key => key in draft)) {
+    fail("지원하지 않는 계약 조건입니다. mm 단위의 작업 파일만 열 수 있습니다");
+  }
   text(draft.projectName, "프로젝트 이름"); text(draft.revision, "리비전");
   choice(draft.presetId, ["architecture-studio", "architecture-open-loop"], "기본 유형");
   choice(draft.snap, [10, 50, 100], "스냅");
@@ -41,6 +109,7 @@ export function parseArchitecture(source: string): ArchitectureDraft {
     if (!Array.isArray(items) || items.length > 200) return fail(`${key}(최대 200개)`);
     groups[key] = items.map(item => {
       const row = object(item, key); text(row.id, `${key}.id`);
+      if ((row.id as string).includes(".")) fail(`${key}.id에는 마침표를 사용할 수 없습니다`);
       if (allIds.has(row.id as string)) fail(`중복 ID ${row.id}`);
       allIds.add(row.id as string); return row;
     });
@@ -68,6 +137,30 @@ export function parseArchitecture(source: string): ArchitectureDraft {
   for (const row of groups.roomSeeds) {
     text(row.name, "실 이름"); point(row.point, "실 기준점");
     if (row.expected_area !== undefined) number(row.expected_area, "실 면적", true);
+  }
+  if (draft.dimensions !== undefined) {
+    if (!Array.isArray(draft.dimensions) || draft.dimensions.length > 250) return fail("기준 치수(최대 250개)");
+    const paths = projectMeasurements(draft as ArchitectureDraft);
+    const seenPaths = new Set<string>();
+    for (const item of draft.dimensions) {
+      const row = object(item, "기준 치수");
+      text(row.id, "기준 치수 ID");
+      if (allIds.has(row.id as string)) fail(`중복 ID ${row.id}`);
+      allIds.add(row.id as string);
+      if (typeof row.path !== "string" || !paths.has(row.path) || seenPaths.has(row.path)) {
+        return fail("기준 치수의 객체 참조 또는 측정 경로");
+      }
+      seenPaths.add(row.path);
+      number(row.target, "기준 치수");
+      number(row.tolerance_lower, "하한 공차");
+      number(row.tolerance_upper, "상한 공차");
+      if (row.locked !== true || Number(row.tolerance_lower) > 0 || Number(row.tolerance_upper) < 0) fail("치수 잠금 또는 공차");
+      if (row.source !== undefined && row.source !== null) {
+        const source = object(row.source, "기준 치수 출처");
+        choice(source.kind, ["form", "intent_text"], "기준 치수 출처");
+        if (typeof source.ref !== "string" || !source.ref.trim()) fail("기준 치수 출처");
+      }
+    }
   }
   return draft as ArchitectureDraft;
 }
