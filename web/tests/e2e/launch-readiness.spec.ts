@@ -110,6 +110,7 @@ test.describe("public launch readiness", () => {
     expect(sitemapResponse.status()).toBe(200);
     const sitemap = await sitemapResponse.text();
     const expectedPaths = [
+      "/try",
       "/case-study",
       "/",
       "/piping",
