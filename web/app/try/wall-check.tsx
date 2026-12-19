@@ -115,13 +115,30 @@ export default function WallCheck({ initialEnglish = false }: { initialEnglish?:
           const gap = kind === "gap";
           const title = gap ? t("벽이 끊긴 도면", "Open corner") : t("벽을 이은 도면", "Closed corner");
           const r = results[kind];
-          return <section key={kind} className={s.panel}>
-            <h2><span>0{index+1}</span>{title}</h2>
+          const status = r.state === "blocked" ? t("내보내기 차단", "Export blocked") :
+            r.state === "passed" ? t("검사 통과", "Passed") :
+            r.state === "error" ? t("요청 실패", "Request failed") :
+            r.state === "pending" ? t("검사 중", "Checking") : "";
+          const checked = r.state === "blocked" || r.state === "passed";
+          const other = gap ? "closed" : "gap";
+          return <section key={kind} className={s.panel} aria-labelledby={"plan-" + kind}>
+            <h2 id={"plan-" + kind}>
+              <span>0{index+1}</span>{title}
+              {status && <small data-state={r.state}>{status}</small>}
+            </h2>
             <Drawing gap={gap} label={title + (gap ? " · 300 mm" : " · 0 mm")} />
             <div className={s.controls}>
-              <button type="button" data-testid={"check-" + kind} disabled={busy} onClick={() => run(kind)}>
+              <button type="button" id={"check-" + kind} data-testid={"check-" + kind} disabled={busy}
+                onClick={() => {
+                  if (!checked) return run(kind);
+                  const target = document.getElementById("check-" + other);
+                  target?.focus({ preventScroll: true });
+                  target?.closest("section")?.scrollIntoView({ block: "start", behavior: "instant" });
+                }}>
                 {r.state === "pending" ? t("검사 중…", "Checking…") :
-                 r.state === "idle" ? title + t(" 검사", " · Run check") : t("다시 검사", "Run again")} →
+                 r.state === "error" ? t("다시 요청", "Retry request") :
+                 checked ? (gap ? t("벽을 이은 도면 보기", "View closed corner") : t("벽이 끊긴 도면 보기", "View open corner")) :
+                 title + t(" 검사", " · Run check")} →
               </button>
               <div role="status" data-testid={"result-" + kind} className={s.result} data-state={r.state}>
                 {r.state === "idle" && t("검사 전", "Ready to check")}
