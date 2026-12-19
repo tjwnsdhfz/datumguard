@@ -62,3 +62,49 @@ test("the wall example links to the standalone tool and offline download", async
   await page.locator('a[download="DatumGuard-DXF-units.html"]').click();
   expect((await download).suggestedFilename()).toBe("DatumGuard-DXF-units.html");
 });
+
+test("header order never changes inches and a header alone cannot prove geometry", async ({ page }) => {
+  await page.goto("/dxf-units.html");
+  const measurement = "9\n$MEASUREMENT\n70\n1\n";
+  const inches = "9\n$INSUNITS\n70\n1\n";
+  for (const tags of [measurement + inches, inches + measurement]) {
+    await openFile(page, header(tags));
+    await expect(page.locator("#evidence")).toHaveText("$INSUNITS = 1 · $MEASUREMENT = 1");
+    await page.locator("#length").fill("10");
+    await expect(page.locator("#equiv")).toHaveText("10 in ≈ 254 mm");
+    await expect(page.locator("#scope")).toContainText("No complete ENTITIES");
+  }
+  await openFile(page, header(measurement));
+  await expect(page.locator("#unit")).toHaveText("No unit declared");
+  await expect(page.locator("#equiv")).toBeEmpty();
+  await openFile(page, header(measurement + "9\n$INSUNITS\n70\n0\n"));
+  await expect(page.locator("#unit")).toHaveText("Unitless");
+  await expect(page.locator("#equiv")).toBeEmpty();
+});
+
+test("detect reversed bounds without declaring an empty or truncated file valid", async ({ page }) => {
+  await page.goto("/dxf-units.html");
+  const h = header("9\n$INSUNITS\n70\n4\n9\n$EXTMIN\n10\n1e20\n9\n$EXTMAX\n10\n-1e20\n");
+  const source = h.replace("0\nEOF", "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF");
+  await openFile(page, source);
+  await expect(page.locator("#scope")).toContainText("Empty ENTITIES");
+  await expect(page.locator("#scope")).toContainText("Automatic fit");
+  await openFile(page, source.replace("ENTITIES\n", "ENTITIES\n0\nLINE\n8\n0\n"));
+  await expect(page.locator("#scope")).toContainText("Geometry not verified");
+  await openFile(page, h.replace("0\nEOF", "999\n" + "x".repeat(1024*1024) + "\n0\nEOF"));
+  await expect(page.locator("#scope")).toContainText("Entity presence unknown");
+  await page.locator("#lang").click();
+  await expect(page.locator("#scope")).toContainText("자동 맞춤");
+  await page.locator("#reset").click();
+  await expect(page.locator("#scope")).toBeEmpty();
+});
+
+test("the self-contained fixture kit downloads without a network", async ({ page }) => {
+  await page.goto("/dxf-units.html");
+  await page.context().setOffline(true);
+  const pending = page.waitForEvent("download");
+  await page.locator("#kit").click();
+  const kit = await pending;
+  expect(kit.suggestedFilename()).toBe("DatumGuard-DXF-reference.zip");
+  expect(await kit.failure()).toBeNull();
+});

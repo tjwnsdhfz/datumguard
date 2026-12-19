@@ -90,7 +90,7 @@ def _read_entities(
     expected_contract_hash: str,
 ) -> tuple[dict[str, RemeasuredEntity], list[Violation], list[Evidence]]:
     try:
-        document = read(io.StringIO(dxf_bytes.decode("utf-8")))
+        document = read(io.StringIO(dxf_bytes.decode("utf-8"), newline=None))
     except (UnicodeDecodeError, DXFError, ValueError) as exc:
         raise DxfReadError("DXF parsing failed") from exc
 

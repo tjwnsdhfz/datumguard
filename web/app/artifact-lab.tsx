@@ -150,17 +150,21 @@ function DxfPreview({ svg, filename }: { svg: string; filename: string }) {
   );
 }
 
-function AuditEvidence({ result }: { result: AuditResult }) {
+function AuditEvidence({ result, side }: { result: AuditResult; side?: "baseline" | "candidate" }) {
+  const titleId = side ? `${side}-evidence-title` : "artifact-evidence-title";
+  const units = result.issues.some(issue => issue.code === "DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED")
+    ? "UNCONFIRMED"
+    : String(result.summary.units ?? "—");
   const typeCounts = (result.summary.type_counts || result.summary.entity_types || {}) as Record<
     string,
     number
   >;
   return (
-    <section className="lab-evidence" aria-labelledby="artifact-evidence-title" data-testid="artifact-audit-results">
+    <section className="lab-evidence" aria-labelledby={titleId} data-testid={side ? `${side}-evidence` : "artifact-audit-results"}>
       <div className="lab-result-heading">
         <div>
-          <span>INDEPENDENT ARTIFACT EVIDENCE</span>
-          <h2 id="artifact-evidence-title">{result.filename}</h2>
+          <span>{side ? `${side.toUpperCase()} · FILE AUDIT` : "INDEPENDENT ARTIFACT EVIDENCE"}</span>
+          <h2 id={titleId}>{result.filename}</h2>
           <p>원본 파일은 변경하지 않았으며, 이 결과는 contract 승인이나 제작 인증이 아닙니다.</p>
         </div>
         <div className={`lab-status ${result.status}`} role="status">
@@ -186,13 +190,19 @@ function AuditEvidence({ result }: { result: AuditResult }) {
       </div>
 
       {result.dxf_completeness && (
-        <section className="lab-completeness" data-testid="dxf-completeness-gate">
+        <section className="lab-completeness" data-testid={side ? undefined : "dxf-completeness-gate"}>
           <div className="lab-panel-label">
-            <span>DXF COMPLETENESS GATE · {result.dxf_completeness.support_matrix_version}</span>
-            <b>{result.dxf_completeness.comparison_complete ? "COMPLETE" : "LIMITED"}</b>
+            <span>{side ? "DXF ENTITY SUPPORT" : "DXF COMPLETENESS GATE"} · {result.dxf_completeness.support_matrix_version}</span>
+            {(!side || !result.dxf_completeness.comparison_complete) && (
+              <b>{result.dxf_completeness.comparison_complete ? "COMPLETE" : "LIMITED"}</b>
+            )}
           </div>
           <div className="lab-completeness-stats">
-            <article><span>Equality claim</span><strong>{result.dxf_completeness.comparison_complete ? "ALLOWED" : "BLOCKED"}</strong></article>
+            {side ? (
+              <article><span>Drawing units</span><strong>{units}</strong></article>
+            ) : (
+              <article><span>Equality claim</span><strong>{result.dxf_completeness.comparison_complete ? "ALLOWED" : "BLOCKED"}</strong></article>
+            )}
             <article><span>Block depth</span><strong>{result.dxf_completeness.max_nesting_depth}</strong></article>
             <article><span>Expanded estimate</span><strong>{result.dxf_completeness.estimated_expanded_entity_count.toLocaleString()}</strong></article>
             <article><span>Render gate</span><strong>{result.dxf_completeness.render_eligible ? "OPEN" : "BLOCKED"}</strong></article>
@@ -260,11 +270,18 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
     string,
     { before: unknown; after: unknown; delta: number | null; unit: string | null }
   >;
+  const canCompareGeometry = result.comparison_complete === true
+    && result.status !== "failed_verification"
+    && typeof geometry?.same_geometry_multiset === "boolean";
+  const hashesAvailable = result.baseline.artifact_hash && result.candidate.artifact_hash;
   return (
     <section className="lab-compare-evidence" aria-labelledby="revision-title" data-testid="artifact-compare-results">
       <div className="lab-result-heading">
         <div><span>REVISION INTELLIGENCE</span><h2 id="revision-title">Baseline → Candidate</h2><p>두 원본 hash와 format별 deterministic diff를 함께 보존합니다.</p></div>
-        <div className={`lab-status ${result.status}`} role="status"><strong>{result.same_artifact ? "IDENTICAL" : "CHANGED"}</strong><small>{result.format?.toUpperCase() || "MISMATCH"}</small></div>
+        <div className={`lab-status ${result.status}`} role="status">
+          <strong>FILE BYTES {!hashesAvailable ? "UNKNOWN" : result.same_artifact ? "IDENTICAL" : "CHANGED"}</strong>
+          <small>{result.format?.toUpperCase() || "MISMATCH"}</small>
+        </div>
       </div>
       <div className="lab-compare-hashes">
         <article><span>BASELINE</span><code>{result.baseline_hash}</code></article>
@@ -273,15 +290,22 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
       {result.support_matrix_version && (
         <div className="lab-comparison-gate" data-testid="dxf-comparison-completeness">
           <span>DXF SUPPORT MATRIX {result.support_matrix_version}</span>
-          <strong>{result.comparison_complete ? "COMPLETE GEOMETRY COMPARISON" : "PARTIAL · EQUALITY NOT CLAIMED"}</strong>
+          <strong>{canCompareGeometry ? "COMPLETE GEOMETRY COMPARISON" : "PARTIAL · EQUALITY NOT CLAIMED"}</strong>
         </div>
+      )}
+      {result.error && <p role="alert">{result.error.code} · {result.error.message}</p>}
+      {result.format === "dxf" && deltas["drawing-units"] && (
+        <p role="note" data-testid="dxf-unit-warning">
+          도면 단위가 서로 다르거나 불분명합니다. 위 표시는 파일 내용의 변경 여부입니다.
+          실제 길이와 형상이 같은지는 판정하지 않았습니다. 두 파일의 단위와 기준 치수를 확인하세요.
+        </p>
       )}
       {geometry && (
         <div className="lab-revision-cards">
           <article><span>Added geometry</span><strong>{String(geometry.added_entity_count ?? 0)}</strong></article>
           <article><span>Removed geometry</span><strong>{String(geometry.removed_entity_count ?? 0)}</strong></article>
           <article><span>Changed handles</span><strong>{String(geometry.changed_handle_count ?? 0)}</strong></article>
-          <article><span>Same multiset</span><strong>{geometry.same_geometry_multiset === null ? "NOT CLAIMED" : geometry.same_geometry_multiset ? "YES" : "NO"}</strong></article>
+          <article><span>Same geometry multiset</span><strong data-testid="geometry-match">{!canCompareGeometry ? "NOT CLAIMED" : geometry.same_geometry_multiset ? "YES" : "NO"}</strong></article>
         </div>
       )}
       {ifcRevision && (
@@ -291,13 +315,17 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
           <article><span>Changed GlobalIds</span><strong>{ifcRevision.changed_global_ids.length}</strong></article>
         </div>
       )}
+      {result.format === "step" && !result.same_artifact && (
+        <p role="note">두 파일의 내용이 다릅니다. 아래 수치가 모두 같아도 구멍 위치와 깊이는 다를 수 있습니다.</p>
+      )}
       <div className="lab-delta-table">
         <div className="lab-panel-label"><span>MEASUREMENT DELTAS</span><b>{Object.keys(deltas).length}</b></div>
         <div className="table-scroll"><table><thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Delta</th><th>Unit</th></tr></thead><tbody>
           {Object.entries(deltas).map(([id, item]) => <tr key={id}><td><code>{id}</code></td><td>{String(item.before ?? "—")}</td><td>{String(item.after ?? "—")}</td><td>{item.delta === null ? "—" : item.delta.toLocaleString()}</td><td>{item.unit || "—"}</td></tr>)}
         </tbody></table></div>
       </div>
-      <AuditEvidence result={result.candidate} />
+      {result.baseline.format === "dxf" && <AuditEvidence side="baseline" result={result.baseline} />}
+      <AuditEvidence side="candidate" result={result.candidate} />
     </section>
   );
 }
@@ -316,9 +344,20 @@ export default function ArtifactLab() {
   const readiness = useBackendReadiness("artifact_lab");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  function selectMode(nextMode: "audit" | "compare", focusIndex?: number) {
-    setMode(nextMode);
+  const activeUpload = useRef<AbortController | null>(null);
+
+  function resetEvidence() {
+    activeUpload.current?.abort();
+    activeUpload.current = null;
+    setLoading(false);
     setError(null);
+    setAuditResult(null);
+    setComparison(null);
+  }
+
+  function selectMode(nextMode: "audit" | "compare", focusIndex?: number) {
+    if (nextMode !== mode) resetEvidence();
+    setMode(nextMode);
     if (focusIndex != null) window.requestAnimationFrame(() => tabRefs.current[focusIndex]?.focus());
   }
 
@@ -335,12 +374,12 @@ export default function ArtifactLab() {
   }
 
   function selectFile(nextFile: File | null, setter: (value: File | null) => void) {
+    resetEvidence();
     if (nextFile && nextFile.size > 20 * 1024 * 1024) {
       setter(null);
       setError("CAD 파일은 20MB 이하여야 합니다. 파일은 전송되지 않았습니다.");
       return;
     }
-    setError(null);
     setter(nextFile);
   }
 
@@ -355,6 +394,8 @@ export default function ArtifactLab() {
       readiness.retry();
       return;
     }
+    const controller = new AbortController();
+    activeUpload.current = controller;
     setLastAction("audit");
     setLoading(true); setError(null); setAuditResult(null);
     const body = new FormData(); body.append("file", file);
@@ -362,12 +403,18 @@ export default function ArtifactLab() {
       const payload = await apiPostForm<AuditResult>(
         "/api/v1/artifacts/audit",
         body,
-        { timeoutMs: 210_000 },
+        { timeoutMs: 210_000, signal: controller.signal },
       );
-      setAuditResult(payload);
+      if (!controller.signal.aborted) setAuditResult(payload);
     } catch (reason) {
+      if (controller.signal.aborted) return;
       setError(apiErrorMessage(reason, "Artifact audit failed"));
-    } finally { setLoading(false); }
+    } finally {
+      if (activeUpload.current === controller) {
+        activeUpload.current = null;
+        setLoading(false);
+      }
+    }
   }
 
   async function runCompare() {
@@ -381,6 +428,8 @@ export default function ArtifactLab() {
       readiness.retry();
       return;
     }
+    const controller = new AbortController();
+    activeUpload.current = controller;
     setLastAction("compare");
     setLoading(true); setError(null); setComparison(null);
     const body = new FormData(); body.append("baseline", baseline); body.append("candidate", candidate);
@@ -388,12 +437,18 @@ export default function ArtifactLab() {
       const payload = await apiPostForm<ComparisonResult>(
         "/api/v1/artifacts/compare",
         body,
-        { timeoutMs: 210_000 },
+        { timeoutMs: 210_000, signal: controller.signal },
       );
-      setComparison(payload);
+      if (!controller.signal.aborted) setComparison(payload);
     } catch (reason) {
+      if (controller.signal.aborted) return;
       setError(apiErrorMessage(reason, "Revision comparison failed"));
-    } finally { setLoading(false); }
+    } finally {
+      if (activeUpload.current === controller) {
+        activeUpload.current = null;
+        setLoading(false);
+      }
+    }
   }
 
   return (
@@ -423,7 +478,7 @@ export default function ArtifactLab() {
 
         {mode === "audit" ? (
           <div id="artifact-panel-audit" className="lab-input-panel" role="tabpanel" aria-labelledby="artifact-tab-audit" tabIndex={0}>
-            <div className="lab-panel-copy"><span>INPUT / 01</span><h2>CAD 파일 하나를 감사합니다</h2><p>복구 가능한 DXF 오류는 원본을 바꾸지 않고 evidence로만 기록합니다. STEP은 격리 OpenCascade worker에서 재수입합니다.</p></div>
+            <div className="lab-panel-copy"><span>INPUT / 01</span><h2>CAD 파일 한 개 검사하기</h2><p>DXF 원본은 그대로 두고 발견한 오류를 기록합니다. STEP은 별도 환경에서 다시 엽니다.</p><p>업로드 없이 <Link href="/dxf-units.html" prefetch={false}>DXF 단위만 확인</Link>하거나 <Link href="/try">벽 틈 예제</Link>를 살펴보세요.</p></div>
             <FilePicker id="artifact-file" label="검사할 CAD 파일" file={file} onChange={(value) => selectFile(value, setFile)} />
             <button data-testid="artifact-audit-button" type="button" className="lab-primary" disabled={!file || !privacyAccepted || loading || readiness.state !== "ready"} onClick={runAudit}>{loading ? <><span className="lab-spinner" />AUDITING SERIALIZED ARTIFACT</> : error && lastAction === "audit" ? "RETRY AUDIT MANUALLY" : "LOCK HASH + RUN INDEPENDENT AUDIT"}</button>
           </div>
@@ -434,7 +489,7 @@ export default function ArtifactLab() {
             <button data-testid="artifact-compare-button" type="button" className="lab-primary" disabled={!baseline || !candidate || !privacyAccepted || loading || readiness.state !== "ready"} onClick={runCompare}>{loading ? <><span className="lab-spinner" />COMPARING REVISIONS</> : error && lastAction === "compare" ? "RETRY COMPARE MANUALLY" : "LOCK BOTH HASHES + COMPARE"}</button>
           </div>
         )}
-        {error && <div className="lab-error" role="alert"><strong>REQUEST FAILED</strong><span>{error}</span><button type="button" onClick={lastAction === "audit" ? runAudit : runCompare}>수동 재시도</button><button type="button" onClick={() => setError(null)}>Dismiss</button></div>}
+        {error && <div className="lab-error" role="alert"><strong>REQUEST FAILED</strong><span>{error}</span><button type="button" onClick={mode === "audit" ? runAudit : runCompare} disabled={loading || (mode === "audit" ? !file : !baseline || !candidate)}>수동 재시도</button><button type="button" onClick={() => setError(null)}>Dismiss</button></div>}
       </section>
 
       {auditResult && <><div className="lab-export-row"><button type="button" onClick={() => downloadJson(`${auditResult.filename}-audit.json`, auditResult)}>DOWNLOAD AUDIT JSON</button></div><AuditEvidence result={auditResult} /></>}
