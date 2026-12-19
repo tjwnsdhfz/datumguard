@@ -1,5 +1,7 @@
 # DatumGuard
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tjwnsdhfz-datumguard-ba979a0a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tjwnsdhfz-datumguard-ba979a0a)
+
 **[Try a 300 mm wall gap in your browser →](https://datumguard-tjwnsdhfz.vercel.app/try/en)** · [벽이 끊긴 평면도 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try) · [MCP quickstart](docs/quality/agent-workflow-2026-12-18.md) · [Glama](https://glama.ai/mcp/servers/tjwnsdhfz/datumguard)
 
 **[Check your own DXF units locally](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)** · [내 DXF 단위 확인하기](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)
