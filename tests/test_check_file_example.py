@@ -35,11 +35,34 @@ def test_ordinary_dxf(tmp_path: Path, units: int, expected: int) -> None:
     doc.write(stream)
     code, output = run_cli(tmp_path, stream.getvalue().encode())
     assert code == expected
-    assert "Modelspace entities: 1" in output and "Comparison coverage: complete" in output
+    assert "Modelspace entities: 1" in output
     if units:
         assert "DXF preflight: audited" in output and "Millimeters" in output
+        assert "Comparison coverage: complete" in output
+        assert "Confirm drawing units" not in output
     else:
         assert "needs_confirmation" in output and "DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED" in output
+        assert "Comparison coverage: limited" in output
+        assert "Declared units ($INSUNITS): unconfirmed" in output
+        assert "Confirm drawing units" in output
+
+
+def test_duplicate_units_do_not_report_the_last_declaration(tmp_path: Path) -> None:
+    doc = ezdxf.new("R2013", units=4)
+    doc.modelspace().add_line((0, 0), (10, 0))
+    stream = io.StringIO()
+    doc.write(stream)
+    marker = "  9\n$INSUNITS\n"
+    text = stream.getvalue()
+    assert text.count(marker) == 1
+    conflicting = text.replace(marker, marker + " 70\n1\n" + marker)
+    code, output = run_cli(tmp_path, conflicting.encode())
+    assert code == 1
+    assert "Declared units ($INSUNITS): unconfirmed" in output
+    assert "Millimeters" not in output
+    assert "Comparison coverage: limited" in output
+    assert "DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED" in output
+    assert "Confirm drawing units" in output
 
 
 @pytest.mark.parametrize(

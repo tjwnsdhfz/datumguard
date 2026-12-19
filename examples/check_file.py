@@ -40,14 +40,17 @@ def main(args: list[str]) -> int:
     # Keep the real path out of the parser and report. Omit layer names, text and previews.
     result = audit_artifact("input.dxf", data)
     print(f"DXF preflight: {result.status}")
+    issue_codes = {issue.code for issue in result.issues}
+    confirm_units = "DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED" in issue_codes
     if result.dxf_completeness:
         coverage = result.dxf_completeness
-        print(f"Declared units ($INSUNITS): {result.summary.get('units', 'unknown')}")
+        units = "unconfirmed" if confirm_units else result.summary.get("units", "unknown")
+        print(f"Declared units ($INSUNITS): {units}")
         print(f"Modelspace entities: {coverage.modelspace_entity_count}")
         print("Comparison coverage:", "complete" if coverage.comparison_complete else "limited")
-    for code in sorted({issue.code for issue in result.issues}):
+    for code in sorted(issue_codes):
         print("Issue:", code)
-    if result.summary.get("unit_code") == 0:
+    if confirm_units:
         print("Confirm drawing units in CAD before interpreting distances.")
     print("Informational only. Design dimensions are not verified.")
     return {"audited": 0, "needs_confirmation": 1, "failed_verification": 2}[result.status]
