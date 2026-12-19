@@ -20,6 +20,7 @@ from typing import Any, cast
 import ezdxf
 from ezdxf import bbox, recover
 from ezdxf.addons.drawing import layout
+from ezdxf.addons.drawing.config import Configuration, ImagePolicy
 from ezdxf.addons.drawing.frontend import Frontend
 from ezdxf.addons.drawing.properties import RenderContext
 from ezdxf.addons.drawing.svg import SVGBackend
@@ -39,6 +40,9 @@ from .artifact_models import (
     PreviewMesh,
 )
 from .cad_subprocess import CadWorkerFailure, run_cad_worker, run_parser_worker
+from .dxf_deep import definition_changes, review_drawing
+from .dxf_object_review import compare_objects, review_objects
+from .dxf_partial import Fingerprints, partial_changes, partial_fingerprints
 from .models import ErrorInfo, Evidence, Violation
 from .operations import ARTIFACT_SINGLE_FLIGHT
 
@@ -291,7 +295,10 @@ def _datumguard_xdata(entities: list[Any]) -> tuple[int, str | None]:
 def _render_dxf_svg(document: Any) -> str | None:
     try:
         backend = SVGBackend()
-        Frontend(RenderContext(document), backend).draw_layout(document.modelspace(), finalize=True)
+        config = Configuration(image_policy=ImagePolicy.IGNORE)
+        Frontend(RenderContext(document), backend, config=config).draw_layout(
+            document.modelspace(), finalize=True
+        )
         svg = backend.get_string(layout.Page(0, 0), xml_declaration=False)
         svg = re.sub(r"<image\b[^>]*(?:/>|>.*?</image>)", "", svg, flags=re.DOTALL)
         return svg if len(svg.encode("utf-8")) <= 2_000_000 else None
@@ -304,6 +311,8 @@ def _canonical_value(value: Any, *, digits: int | None = None) -> Any:
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
+            if digits is None:
+                raise ValueError("DXF geometry contains a non-finite number")
             return str(value)
         # DXF parameters such as extrusion directions and bulges can change
         # world geometry substantially even below the display precision.
@@ -336,7 +345,17 @@ def _entity_payload(entity: Any) -> dict[str, Any]:
     attributes = _dxf_attributes(entity)
     entity_type = entity.dxftype()
     if entity_type == "LWPOLYLINE":
-        attributes["points"] = _canonical_value(list(entity.get_points("xyseb")))
+        points = list(entity.get_points("xyseb"))
+        attributes["points"] = _canonical_value(points)
+        # AutoCAD DXFOUT can explicitly write the zero constant width. With
+        # nonzero per-vertex widths, retain the original precedence information.
+        if attributes.get("const_width") == 0 and not any(p[2] or p[3] for p in points):
+            del attributes["const_width"]
+    elif entity_type == "ELLIPSE":
+        # The default extrusion of an ellipse is exactly +Z. Never round
+        # near-vertical normals or change the sign of a supplied normal.
+        if attributes.get("extrusion") == [0.0, 0.0, 1.0]:
+            del attributes["extrusion"]
     elif entity_type == "POLYLINE":
         # VERTEX records carry widths, bulges and tangents for classic
         # polylines, or signed face indices (71–74) for polyface meshes.
@@ -365,7 +384,7 @@ def _entity_support(
     entity_type = str(entity.dxftype()).upper()
     if entity_type == "INSERT":
         block_name = str(getattr(entity.dxf, "name", "") or "")
-        if block_name in xref_names:
+        if block_name.lower() in xref_names:
             return (
                 "INSERT[XREF]",
                 "UNSUPPORTED",
@@ -411,6 +430,20 @@ def _block_analysis(
         layouts = layouts[:MAX_DXF_BLOCK_DEFINITIONS]
         budget_exceeded.append("block_definitions")
 
+    def references(items: list[Any]) -> tuple[Counter[str], int]:
+        refs: Counter[str] = Counter()
+        extra = 0
+        for item in items:
+            if item.dxftype() == "INSERT":
+                key = str(item.dxf.get("name", "") or "").lower()
+                # Match ezdxf's block table keys. One INSERT record is already
+                # counted, but repeated placements and their attributes are not.
+                cells = max(1, int(item.mcount))
+                extra += cells - 1 + cells * len(item.attribs)
+                if key:
+                    refs[key] += cells
+        return refs, extra
+
     graph: dict[str, Counter[str]] = {}
     direct_entity_counts: dict[str, int] = {}
     xref_names: set[str] = set()
@@ -419,7 +452,7 @@ def _block_analysis(
     insert_count = sum(1 for entity in modelspace_entities if entity.dxftype() == "INSERT")
     for block_layout in layouts:
         name = str(getattr(block_layout, "name", "") or "")
-        if not name or name.startswith("*"):
+        if not name or block_layout.is_any_layout:
             continue
         block_entity = getattr(block_layout, "block", None)
         block_record = getattr(block_layout, "block_record", None)
@@ -439,55 +472,40 @@ def _block_analysis(
         nested_entity_count += len(block_entities)
         nested_entities.extend(block_entities)
         nested_inserts = [entity for entity in block_entities if entity.dxftype() == "INSERT"]
-        child_names: Counter[str] = Counter(
-            str(getattr(entity.dxf, "name", "") or "") for entity in nested_inserts
-        )
-        child_names.pop("", None)
         insert_count += len(nested_inserts)
-        graph[name] = child_names
-        direct_entity_counts[name] = len(block_entities)
+        key = name.lower()
+        graph[key], extra = references(nested_inserts)
+        direct_entity_counts[key] = len(block_entities) + extra
 
     cyclic = False
-
-    def depth(block_name: str, path: frozenset[str]) -> int:
-        nonlocal cyclic
-        if block_name in path:
-            cyclic = True
-            return MAX_DXF_NESTING_DEPTH + 1
-        if len(path) > MAX_DXF_NESTING_DEPTH:
-            return len(path)
-        children = graph.get(block_name, Counter())
-        if not children:
-            return 1
-        return 1 + max(depth(child, path | {block_name}) for child in children)
-
-    root_names: Counter[str] = Counter(
-        str(getattr(entity.dxf, "name", "") or "")
-        for entity in modelspace_entities
-        if entity.dxftype() == "INSERT"
-    )
-    root_names.pop("", None)
-    max_depth = max((depth(name, frozenset()) for name in root_names), default=0)
-
     expanded_cap = MAX_DXF_EXPANDED_ENTITIES + 1
+    visited: dict[str, tuple[int, int]] = {}
 
-    def expanded_count(block_name: str, path: frozenset[str]) -> int:
-        if block_name in path or len(path) > MAX_DXF_NESTING_DEPTH:
-            return expanded_cap
-        total = direct_entity_counts.get(block_name, 0)
-        for child, multiplicity in graph.get(block_name, Counter()).items():
-            child_count = expanded_count(child, path | {block_name})
-            total += multiplicity * child_count
-            if total >= expanded_cap:
-                return expanded_cap
-        return total
+    def traverse(key: str, path: frozenset[str]) -> tuple[int, int]:
+        nonlocal cyclic
+        if key in path:
+            cyclic = True
+            return MAX_DXF_NESTING_DEPTH + 1, expanded_cap
+        if len(path) > MAX_DXF_NESTING_DEPTH:
+            return MAX_DXF_NESTING_DEPTH + 1, expanded_cap
+        if key in visited:
+            return visited[key]
+        depth = 1
+        total = direct_entity_counts.get(key, 0)
+        for child, multiplicity in graph.get(key, Counter()).items():
+            child_depth, count = traverse(child, path | {key})
+            depth = max(depth, 1 + child_depth)
+            total = min(expanded_cap, total + multiplicity * count)
+        visited[key] = (depth, total)
+        return depth, total
 
-    expanded_entity_count = len(modelspace_entities)
-    for root_name, multiplicity in root_names.items():
-        expanded_entity_count += multiplicity * expanded_count(root_name, frozenset())
-        if expanded_entity_count >= expanded_cap:
-            expanded_entity_count = expanded_cap
-            break
+    max_depth = 0
+    roots, extra = references(modelspace_entities)
+    expanded_entity_count = min(expanded_cap, len(modelspace_entities) + extra)
+    for root_name, multiplicity in roots.items():
+        depth, count = traverse(root_name, frozenset())
+        max_depth = max(max_depth, depth)
+        expanded_entity_count = min(expanded_cap, expanded_entity_count + multiplicity * count)
     if insert_count > MAX_DXF_INSERTS:
         budget_exceeded.append("insert_count")
     if max_depth > MAX_DXF_NESTING_DEPTH:
@@ -497,7 +515,7 @@ def _block_analysis(
     if cyclic:
         budget_exceeded.append("cyclic_block_reference")
     return (
-        len([layout for layout in layouts if not str(layout.name).startswith("*")]),
+        len(graph),
         nested_entity_count,
         expanded_entity_count,
         insert_count,
@@ -533,8 +551,9 @@ def _dxf_completeness(
     if analysis_truncated:
         budget_exceeded.append("modelspace_entities")
 
+    xref_keys = {name.lower() for name in xref_names}
     support_counts: Counter[tuple[str, DxfSupportLevel, str]] = Counter(
-        _entity_support(entity, xref_names) for entity in chain(analyzed_entities, nested_entities)
+        _entity_support(entity, xref_keys) for entity in chain(analyzed_entities, nested_entities)
     )
     support_records = [
         DxfEntitySupport(
@@ -565,10 +584,7 @@ def _dxf_completeness(
         and not (analysis_truncated or unsupported or render_only or budget_exceeded or cyclic)
     )
     render_eligible = not (
-        unsupported
-        or budget_exceeded
-        or cyclic
-        or modelspace_entity_count > MAX_DXF_RENDER_ENTITIES
+        unsupported or budget_exceeded or cyclic or expanded_entity_count > MAX_DXF_RENDER_ENTITIES
     )
     return DxfCompleteness(
         support_matrix_version=DXF_SUPPORT_MATRIX_VERSION,
@@ -639,6 +655,8 @@ def _completeness_issues(completeness: DxfCompleteness) -> list[AuditIssue]:
 
 def _dxf_fingerprints(
     data: bytes,
+    *,
+    observations: Fingerprints | None = None,
 ) -> tuple[Counter[str], dict[str, str], DxfCompleteness]:
     document, auditor = _read_dxf(data)
     modelspace = document.modelspace()
@@ -651,7 +669,7 @@ def _dxf_fingerprints(
         units_known=_has_single_dxf_unit(data, int(document.units)),
         audit_clean=not (auditor.has_errors or auditor.has_fixes),
     )
-    xref_names = set(completeness.xref_names)
+    xref_names = {name.lower() for name in completeness.xref_names}
     fingerprints: Counter[str] = Counter()
     handles: dict[str, str] = {}
     for entity in entities[:MAX_DXF_MODELSPACE_ENTITIES]:
@@ -659,12 +677,20 @@ def _dxf_fingerprints(
         if support_level != "MEASURED":
             continue
         payload = _entity_payload(entity)
-        serialized = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+        serialized = json.dumps(
+            payload, ensure_ascii=True, sort_keys=True, allow_nan=False, separators=(",", ":")
+        )
         fingerprint = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
         fingerprints[fingerprint] += 1
         handle = str(getattr(entity.dxf, "handle", "") or "")
         if handle:
             handles[handle] = fingerprint
+    if observations is not None:
+        scoped = entities[:MAX_DXF_MODELSPACE_ENTITIES]
+        observations.update(partial_fingerprints(scoped))
+        review_drawing(
+            document, scoped, _entity_payload, _DXF_MEASURED_TYPES, observations=observations
+        )
     return fingerprints, handles, completeness
 
 
@@ -695,7 +721,13 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
     )
     entities = entities[:MAX_DXF_MODELSPACE_ENTITIES]
     entity_counts = Counter(entity.dxftype() for entity in entities)
-    layer_counts = Counter(str(entity.dxf.layer) for entity in entities)
+    # Opaque DXFTagStorage records may not expose a layer attribute. Keep them
+    # in coverage and object diagnostics without inventing a default layer.
+    layer_counts = Counter(
+        str(layer)
+        for entity in entities
+        if (layer := getattr(entity.dxf, "layer", None)) is not None
+    )
     issues = [*_auditor_issues(auditor), *_completeness_issues(completeness)]
     if not entities:
         issues.append(
@@ -717,6 +749,57 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
             )
         )
 
+    if completeness.estimated_expanded_entity_count > MAX_DXF_RENDER_ENTITIES:
+        issues.append(
+            AuditIssue(
+                code="DG_DXF_EXPANDED_PREVIEW_LIMIT",
+                severity="info",
+                message="블록 전개 예상량이 미리보기 한도를 넘어 구조 정보만 제공합니다.",
+                details={
+                    "estimated": completeness.estimated_expanded_entity_count,
+                    "limit": MAX_DXF_RENDER_ENTITIES,
+                },
+            )
+        )
+    deep = review_drawing(document, entities, _entity_payload, _DXF_MEASURED_TYPES)
+    if not data.startswith(b"AutoCAD Binary DXF"):
+        objects = review_objects(data)
+        deep["objects"] = objects
+        if objects["status"] != "observed" or any(
+            objects[k]
+            for k in (
+                "proxy_objects",
+                "proxy_entities",
+                "dynamic_nodes",
+                "images",
+                "image_definitions",
+            )
+        ):
+            # DXF modelspace can appear identical even after OBJECTS records vanish.
+            completeness = completeness.model_copy(update={"comparison_complete": False})
+            issues.append(
+                AuditIssue(
+                    code="DG_DXF_OBJECT_REVIEW_REQUIRED",
+                    severity="warning",
+                    message="Object records or image links require separate review.",
+                    details=objects,
+                )
+            )
+    for scope in ("model_hatches", "definition_hatches"):
+        check = deep[scope]
+        if check["invalid"] or check["skipped"]:
+            issues.append(
+                AuditIssue(
+                    code="DG_DXF_HATCH_REVIEW_REQUIRED",
+                    severity="warning",
+                    message="Stored hatch boundaries need review in their local plane.",
+                    details={
+                        "scope": scope,
+                        "invalid": check["invalid"],
+                        "skipped": check["skipped"],
+                    },
+                )
+            )
     extents_payload: dict[str, Any] | None = None
     try:
         if not completeness.render_eligible:
@@ -759,6 +842,7 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
         "entity_count": modelspace_entity_count,
         "entity_types": dict(sorted(entity_counts.items())),
         "layer_count": len(layer_counts),
+        "unavailable_layer_count": len(entities) - layer_counts.total(),
         "layers": dict(sorted(layer_counts.items())),
         "extents": extents_payload,
         "datumguard_xdata_entities": xdata_count,
@@ -769,6 +853,8 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
         "support_matrix_version": completeness.support_matrix_version,
         "comparison_complete": completeness.comparison_complete,
         "entity_type_counts_truncated": completeness.analysis_truncated,
+        "deep_review": deep,
+        "recovery_counts": dict(Counter(str(i.code) for i in auditor.fixes)),
     }
     metrics = [
         ArtifactMetric(
@@ -1165,6 +1251,15 @@ def _audit_in_parser_worker(
         )
         return ArtifactAuditResponse.model_validate(result)
     except (CadWorkerFailure, ValueError, TypeError, KeyError) as exc:
+        if isinstance(exc, CadWorkerFailure) and exc.details.get("failure") == "timeout":
+            return _failed_audit(
+                filename,
+                data,
+                code="DG_ARTIFACT_PARSER_TIMEOUT",
+                message="검사 시간 한도를 초과했습니다. 파일 손상 여부는 확인되지 않았습니다.",
+                details={"isolated_worker": True, "failure": "timeout"},
+                artifact_format=artifact_format,
+            )
         return _failed_audit(
             filename,
             data,
@@ -1196,7 +1291,7 @@ def _audit_artifact_uncached(filename: str, data: bytes) -> ArtifactAuditRespons
             safe_name,
             data,
             code="DG_ARTIFACT_TOO_LARGE",
-            message="CAD 파일이 20MB 제한을 초과했습니다.",
+            message=f"CAD 파일이 검사 한도({MAX_ARTIFACT_BYTES:,} bytes)를 초과했습니다.",
             details={"max_bytes": MAX_ARTIFACT_BYTES, "actual_bytes": len(data)},
         )
     artifact_format = _detect_format(safe_name, data)
@@ -1253,7 +1348,7 @@ def _metric_deltas(
 
 def _isolated_dxf_fingerprints(
     data: bytes,
-) -> tuple[Counter[str], dict[str, str], DxfCompleteness]:
+) -> tuple[Counter[str], dict[str, str], DxfCompleteness, Fingerprints]:
     result = run_parser_worker(
         {
             "operation": "dxf_fingerprints",
@@ -1265,7 +1360,7 @@ def _isolated_dxf_fingerprints(
     )
     handles = {str(key): str(value) for key, value in dict(result["handles"]).items()}
     completeness = DxfCompleteness.model_validate(result["completeness"])
-    return fingerprints, handles, completeness
+    return fingerprints, handles, completeness, result["observations"]
 
 
 def _isolated_ifc_index(data: bytes) -> dict[str, str]:
@@ -1335,12 +1430,36 @@ def _compare_artifacts_uncached(
                 baseline_fingerprints,
                 baseline_handles,
                 baseline_completeness,
+                before_observations,
             ) = _isolated_dxf_fingerprints(baseline_data)
             (
                 candidate_fingerprints,
                 candidate_handles,
                 candidate_completeness,
+                after_observations,
             ) = _isolated_dxf_fingerprints(candidate_data)
+            # Keep the pair of object sweeps inside a limited parser process.
+            # No raw object data or file locations are returned from the worker.
+            before_limited, after_limited = (
+                any(i.code == "DG_DXF_OBJECT_REVIEW_REQUIRED" for i in audit.issues)
+                for audit in (baseline, candidate)
+            )
+            if before_limited or after_limited:
+                if before_limited:
+                    baseline_completeness = baseline_completeness.model_copy(
+                        update={"comparison_complete": False}
+                    )
+                if after_limited:
+                    candidate_completeness = candidate_completeness.model_copy(
+                        update={"comparison_complete": False}
+                    )
+                comparison["object_changes"] = run_parser_worker(
+                    {
+                        "operation": "dxf_objects",
+                        "content_base64": base64.b64encode(baseline_data).decode("ascii"),
+                        "after_base64": base64.b64encode(candidate_data).decode("ascii"),
+                    }
+                )
             comparison_complete = (
                 not units_need_confirmation
                 and baseline.status != "failed_verification"
@@ -1370,6 +1489,13 @@ def _compare_artifacts_uncached(
                 "baseline_completeness": baseline_completeness.model_dump(mode="json"),
                 "candidate_completeness": candidate_completeness.model_dump(mode="json"),
             }
+            if any(any(obs.values()) for obs in (before_observations, after_observations)):
+                comparison["geometry"]["definition_changes"] = definition_changes(
+                    before_observations, after_observations
+                )
+                comparison["geometry"]["partial_changes"] = partial_changes(
+                    before_observations, after_observations
+                )
         except (
             CadWorkerFailure,
             OSError,
@@ -1518,9 +1644,16 @@ def parser_worker_main() -> None:
         filename = _safe_filename(str(payload.get("filename", "artifact.ifc")))
         artifact_hash = str(payload.get("artifact_hash") or _sha256(content))
         result = _audit_ifc(filename, content, artifact_hash).model_dump(mode="json")
+    elif operation == "dxf_objects":
+        candidate = base64.b64decode(str(payload.get("after_base64", "")), validate=True)
+        if len(candidate) > MAX_ARTIFACT_BYTES:
+            raise ValueError("parser worker candidate exceeds the artifact limit")
+        result = compare_objects(content, candidate)
     elif operation == "dxf_fingerprints":
-        fingerprints, handles, completeness = _dxf_fingerprints(content)
+        observations: Fingerprints = {}
+        fingerprints, handles, completeness = _dxf_fingerprints(content, observations=observations)
         result = {
+            "observations": observations,
             "fingerprints": dict(fingerprints),
             "handles": handles,
             "completeness": completeness.model_dump(mode="json"),
