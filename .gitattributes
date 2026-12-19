@@ -3,3 +3,6 @@ docs/awards-2026/evidence/representative/*.bcfzip binary
 fixtures/openbim/** text eol=lf
 fixtures/openbim/**/*.ifc text eol=crlf
 docs/evidence/frameguard-rhino-roundtrip.dxf binary
+examples/dxf-units/*.dxf binary
+examples/dxf-units/*.py text eol=lf
+examples/dxf-units/README.md text eol=lf

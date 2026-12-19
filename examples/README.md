@@ -17,7 +17,7 @@ uv sync --frozen --no-dev --python 3.12
 uv run --offline --frozen --no-dev python examples/check_file.py "path/to/plan.dxf"
 ```
 
-Exit 0 means the audit ran, 1 means review is needed, and 2 indicates an input or verification failure. The audit reports coverage and issue codes. It cannot establish design intent.
+Exit 0 means the audit ran, 1 means review is needed, and 2 indicates an input or verification failure. The audit reports coverage and issue codes. Missing, repeated or ambiguous drawing units produce limited comparison coverage. Confirm the unit in CAD before interpreting distances. It cannot establish design intent.
 
 **내 DXF 검사**　[단위 검사기](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)는 파일을 전송하지 않고 첫 1 MiB 안의 모형 공간 단위를 읽습니다. 인터넷 없이 쓰려면 저장소의 `web/public/dxf-units.html`을 열어 주세요. 실제 치수와 블록 배율은 따로 확인해야 합니다. 더 자세한 검사는 위 명령의 경로를 신뢰할 수 있는 ASCII DXF로 바꿔 실행하세요. 종료 코드 0은 검사 수행, 1은 추가 확인, 2는 입력 오류 또는 검증 실패입니다. 웹의 별도 `/intake` 화면은 서버에 파일을 전송하므로 기밀 도면에는 로컬 검사를 사용하세요.
 

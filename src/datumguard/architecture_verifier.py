@@ -17,7 +17,8 @@ from ezdxf.filemanagement import read
 from ezdxf.lldxf.const import DXFError, DXFValueError
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import polygonize, unary_union
+from shapely.ops import polygonize, polygonize_full, unary_union
+from shapely.strtree import STRtree
 
 from .architecture_models import ArchitecturalPlanContract, RectangularColumn
 from .core import compute_artifact_hash, within_dimension_tolerance
@@ -775,11 +776,104 @@ def _column_shape_checks(
     return checks
 
 
+def _closure_links(lines: list[LineString], tolerance: float) -> list[LineString] | None:
+    """Bridge only mutually unambiguous loose ends, without moving DXF vertices."""
+    if tolerance <= 0:
+        return []
+    # A T junction is already connected, even without a matching endpoint.
+    index = STRtree(lines)
+    ends: list[tuple[int, Point]] = []
+    for i, line in enumerate(lines):
+        for coord in (line.coords[0], line.coords[-1]):
+            point = Point(coord)
+            if len(index.query(point, predicate="intersects")) == 1:
+                ends.append((i, point))
+    network = unary_union(lines)
+    links: list[LineString] = []
+    for i, (owner, point) in enumerate(ends):
+        candidates = [
+            j
+            for j, (other, target) in enumerate(ends)
+            if owner != other and point.distance(target) <= tolerance
+        ]
+        if len(candidates) != 1:
+            return None
+        j = candidates[0]
+        if j < i:
+            continue
+        link = LineString([point, ends[j][1]])
+        if not link.intersection(network).equals(link.boundary):
+            return None
+        if any(link.intersects(previous) for previous in links):
+            return None
+        links.append(link)
+    return links
+
+
+@dataclass(frozen=True)
+class _WallRegions:
+    gross_area_m2: float | None
+    room_regions: list[Polygon]
+    closure_gaps_mm: list[float]
+
+
+def _wall_regions(
+    contract: ArchitecturalPlanContract,
+    wall_lines: dict[str, LineString],
+    violations: list[Violation],
+) -> _WallRegions:
+    exterior_ids = {wall.id for wall in contract.walls if wall.wall_type == "exterior"}
+    exterior = {key: line for key, line in wall_lines.items() if key in exterior_ids}
+    closures = [c for c in contract.constraints if c.required and c.type == "exterior_closed_loop"]
+    links: set[LineString] = set()
+    for constraint in closures:
+        ids = sorted(set(constraint.entity_ids) if constraint.entity_ids else exterior_ids)
+        selected = [exterior[key] for key in ids if key in exterior]
+        tolerance = float(constraint.parameters.get("tolerance", 0.0))
+        if selected and len(selected) == len(ids):
+            bridges = _closure_links(selected, tolerance)
+            if bridges is not None:
+                # A single enclosed face is insufficient. Every selected segment
+                # must bound a face after splitting intersections and T junctions.
+                faces, cuts, dangles, invalid = polygonize_full(unary_union([*selected, *bridges]))
+                if not faces.is_empty and all(g.is_empty for g in (cuts, dangles, invalid)):
+                    additional = set(bridges) - links
+                    if not any(a.intersects(b) for a in additional for b in links):
+                        links.update(additional)
+                        continue
+        violations.append(
+            Violation(
+                code="DG_ARCH_EXTERIOR_OPEN",
+                message="지정한 외벽 중심선 전체가 닫힌 경계를 이루지 않습니다.",
+                entity_ids=ids,
+                constraint_id=constraint.id,
+                details={"tolerance_mm": tolerance},
+            )
+        )
+
+    # Use exactly the same derived links for gross area, room checks and room areas.
+    regions = list(polygonize(unary_union([*exterior.values(), *links])))
+    if not closures and exterior and not regions:
+        violations.append(
+            Violation(
+                code="DG_ARCH_EXTERIOR_OPEN",
+                message="Exterior wall centerline이 닫힌 loop를 만들지 못합니다.",
+                entity_ids=sorted(exterior_ids),
+            )
+        )
+    failed = any(v.code == "DG_ARCH_EXTERIOR_OPEN" for v in violations)
+    return _WallRegions(
+        gross_area_m2=None if failed else round(sum(p.area for p in regions) / 1_000_000, 3),
+        room_regions=list(polygonize(unary_union([*wall_lines.values(), *links]))),
+        closure_gaps_mm=sorted(link.length for link in links),
+    )
+
+
 def _constraint_violations(
     contract: ArchitecturalPlanContract,
     entities: dict[str, ArchitecturalRemeasuredEntity],
     centerlines: dict[str, ArchitecturalRemeasuredEntity],
-) -> list[Violation]:
+) -> tuple[list[Violation], _WallRegions]:
     violations: list[Violation] = []
     free_paths = {item.path for item in contract.free_parameters}
     walls = {wall.id: wall for wall in contract.walls}
@@ -883,8 +977,21 @@ def _constraint_violations(
                     entity_ids=[wall.id],
                 )
             )
-    if wall_lines:
-        remaining = set(wall_lines)
+    # Connectivity and closure have independent scopes and tolerances.
+    # A tighter connectivity check cannot borrow a looser closure's links.
+    connectivity: list[tuple[str | None, set[str], float]] = [
+        (
+            c.id,
+            set(c.entity_ids) if c.entity_ids else set(wall_lines),
+            float(c.parameters.get("tolerance", VERIFY_EPSILON_MM)),
+        )
+        for c in contract.constraints
+        if c.required and c.type == "walls_connected"
+    ]
+    for check_id, targets, tolerance in connectivity or [
+        (None, set(wall_lines), VERIFY_EPSILON_MM)
+    ]:
+        remaining = targets.intersection(wall_lines)
         components = 0
         while remaining:
             components += 1
@@ -894,41 +1001,27 @@ def _constraint_violations(
                 connected = {
                     other
                     for other in remaining
-                    if wall_lines[current].distance(wall_lines[other]) <= VERIFY_EPSILON_MM
+                    if wall_lines[current].distance(wall_lines[other]) <= tolerance
                 }
                 remaining -= connected
                 stack.extend(connected)
-        if components > 1:
+        if components > 1 or not targets.issubset(wall_lines):
             violations.append(
                 Violation(
                     code="DG_ARCH_WALL_DISCONNECTED",
                     message="Wall centerline graph가 연결되어 있지 않습니다.",
-                    entity_ids=sorted(wall_lines),
-                    details={"components": components},
+                    entity_ids=sorted(targets),
+                    constraint_id=check_id,
+                    details={"components": components, "tolerance_mm": tolerance},
                 )
             )
 
-    exterior_lines = [
-        wall_lines[wall.id]
-        for wall in contract.walls
-        if wall.wall_type == "exterior" and wall.id in wall_lines
-    ]
-    exterior_polygons = list(polygonize(unary_union(exterior_lines)))
-    if exterior_lines and not exterior_polygons:
-        violations.append(
-            Violation(
-                code="DG_ARCH_EXTERIOR_OPEN",
-                message="Exterior wall centerline이 닫힌 loop를 만들지 못합니다.",
-                entity_ids=[wall.id for wall in contract.walls if wall.wall_type == "exterior"],
-            )
-        )
-
-    room_polygons = list(polygonize(unary_union(list(wall_lines.values()))))
+    regions = _wall_regions(contract, wall_lines, violations)
     for room in contract.room_seeds:
         entity = entities.get(room.id)
         if entity is None:
             continue
-        matches = [polygon for polygon in room_polygons if polygon.covers(entity.geometry)]
+        matches = [polygon for polygon in regions.room_regions if polygon.covers(entity.geometry)]
         if len(matches) != 1:
             violations.append(
                 Violation(
@@ -1020,30 +1113,20 @@ def _constraint_violations(
                             constraint_id=constraint.id,
                         )
                     )
-    return violations
+    return violations, regions
 
 
 def _remeasured_summary(
     contract: ArchitecturalPlanContract,
     entities: dict[str, ArchitecturalRemeasuredEntity],
     centerlines: dict[str, ArchitecturalRemeasuredEntity],
+    regions: _WallRegions,
 ) -> dict[str, Any]:
-    wall_lines: dict[str, LineString] = {}
-    for wall in contract.walls:
-        entity = centerlines.get(wall.id)
-        if entity is None or not isinstance(entity.geometry, LineString):
-            continue
-        wall_lines[wall.id] = entity.geometry
-    exterior_ids = {wall.id for wall in contract.walls if wall.wall_type == "exterior"}
-    exterior_lines = [line for wall_id, line in wall_lines.items() if wall_id in exterior_ids]
-    exterior_regions = list(polygonize(unary_union(exterior_lines))) if exterior_lines else []
-    all_wall_lines = list(wall_lines.values())
-    room_regions = list(polygonize(unary_union(all_wall_lines))) if all_wall_lines else []
     room_areas: list[dict[str, Any]] = []
     for room in contract.room_seeds:
         room_entity = entities.get(room.id)
         matches = (
-            [region for region in room_regions if region.covers(room_entity.geometry)]
+            [region for region in regions.room_regions if region.covers(room_entity.geometry)]
             if room_entity is not None and isinstance(room_entity.geometry, Point)
             else []
         )
@@ -1059,15 +1142,13 @@ def _remeasured_summary(
         "design_kind": "architectural_plan",
         "summary_source": "independent_serialized_dxf_remeasurement",
         "grids": len(contract.grids),
-        "walls": len(wall_lines),
+        "walls": sum(wall.id in centerlines for wall in contract.walls),
         "openings": len(contract.openings),
         "columns": len(contract.columns),
         "rooms": len(contract.room_seeds),
         "dimensions": len(contract.dimensions),
-        "gross_area_m2": round(
-            sum(region.area for region in exterior_regions) / 1_000_000,
-            3,
-        ),
+        "gross_area_m2": regions.gross_area_m2,
+        "closure_gaps_mm": regions.closure_gaps_mm,
         "room_areas": room_areas,
         "dxf_layers": sorted(_LAYERS),
     }
@@ -1136,7 +1217,8 @@ def verify_architecture_dxf(
 
     column_checks = _column_shape_checks(contract, entities, violations)
     host_checks = _host_geometry_checks(contract, entities, violations)
-    violations.extend(_constraint_violations(contract, entities, centerlines))
+    checks, regions = _constraint_violations(contract, entities, centerlines)
+    violations.extend(checks)
     if not violations and all(item.passed for item in measurements):
         status = RunStatus.PASSED
     elif not locked_failure and violations and all(item.repairable for item in violations):
@@ -1163,7 +1245,7 @@ def verify_architecture_dxf(
                 },
             )
         ],
-        summary=_remeasured_summary(contract, entities, centerlines),
+        summary=_remeasured_summary(contract, entities, centerlines, regions),
     )
 
 
