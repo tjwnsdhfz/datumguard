@@ -227,7 +227,9 @@ def _auditor_issues(auditor: Any) -> list[AuditIssue]:
 
 def _read_dxf(data: bytes) -> tuple[Any, Any]:
     if data.startswith(b"AutoCAD Binary DXF"):
-        with tempfile.NamedTemporaryFile(suffix=".dxf") as temporary:
+        # readfile() opens the same path again. On Windows the default
+        # delete-on-close handle prevents that second open.
+        with tempfile.NamedTemporaryFile(suffix=".dxf", delete_on_close=False) as temporary:
             temporary.write(data)
             temporary.flush()
             document = readfile(temporary.name)
@@ -297,48 +299,54 @@ def _render_dxf_svg(document: Any) -> str | None:
         return None
 
 
-def _round_value(value: Any) -> Any:
+def _canonical_value(value: Any, *, digits: int | None = None) -> Any:
     if isinstance(value, bool | int | str) or value is None:
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
             return str(value)
-        return round(value, 6)
+        # DXF parameters such as extrusion directions and bulges can change
+        # world geometry substantially even below the display precision.
+        if digits is None:
+            return 0.0 if value == 0.0 else value
+        return round(value, digits)
     if hasattr(value, "x") and hasattr(value, "y"):
         coordinates = [float(value.x), float(value.y)]
         if hasattr(value, "z"):
             coordinates.append(float(value.z))
-        return [_round_value(item) for item in coordinates]
+        return [_canonical_value(item, digits=digits) for item in coordinates]
     if isinstance(value, dict):
-        return {str(key): _round_value(item) for key, item in sorted(value.items())}
+        return {
+            str(key): _canonical_value(item, digits=digits) for key, item in sorted(value.items())
+        }
     if isinstance(value, (list, tuple)):
-        return [_round_value(item) for item in value]
+        return [_canonical_value(item, digits=digits) for item in value]
     return str(value)
 
 
-def _entity_payload(entity: Any) -> dict[str, Any]:
-    attributes = {
-        key: _round_value(value)
+def _dxf_attributes(entity: Any) -> dict[str, Any]:
+    return {
+        key: _canonical_value(value)
         for key, value in entity.dxfattribs().items()
         if key not in {"handle", "owner", "paperspace"}
     }
+
+
+def _entity_payload(entity: Any) -> dict[str, Any]:
+    attributes = _dxf_attributes(entity)
     entity_type = entity.dxftype()
     if entity_type == "LWPOLYLINE":
-        attributes["points"] = _round_value(list(entity.get_points("xyseb")))
+        attributes["points"] = _canonical_value(list(entity.get_points("xyseb")))
     elif entity_type == "POLYLINE":
-        attributes["points"] = _round_value([vertex.dxf.location for vertex in entity.vertices])
-        if entity.is_2d_polyline:
-            # Each VERTEX describes the segment leaving it. Keep explicitly
-            # supplied widths distinct from omissions that can inherit defaults.
-            attributes["default_start_width"] = entity.dxf.default_start_width
-            attributes["default_end_width"] = entity.dxf.default_end_width
-            attributes["segments"] = [
-                (v.dxf.bulge, v.dxf.get("start_width"), v.dxf.get("end_width"))
-                for v in entity.vertices
-            ]
+        # VERTEX records carry widths, bulges and tangents for classic
+        # polylines, or signed face indices (71–74) for polyface meshes.
+        # Preserve record order and distinguish omitted widths from zero.
+        attributes["vertices"] = [_dxf_attributes(vertex) for vertex in entity.vertices]
     elif entity_type == "SPLINE":
-        attributes["control_points"] = _round_value(list(entity.control_points))
-        attributes["fit_points"] = _round_value(list(entity.fit_points))
+        # Rows can be NumPy arrays. Their display strings can make distinct
+        # survey coordinates look identical, so serialize numeric components.
+        attributes["control_points"] = _canonical_value([tuple(p) for p in entity.control_points])
+        attributes["fit_points"] = _canonical_value([tuple(p) for p in entity.fit_points])
         # Rounding a knot or weight can hide a change to the curve itself.
         attributes["knots"] = list(entity.knots)
         attributes["weights"] = list(entity.weights)
@@ -507,6 +515,7 @@ def _dxf_completeness(
     modelspace_entity_count: int,
     *,
     units_known: bool,
+    audit_clean: bool,
 ) -> DxfCompleteness:
     analysis_truncated = modelspace_entity_count > MAX_DXF_MODELSPACE_ENTITIES
     analyzed_entities = entities[:MAX_DXF_MODELSPACE_ENTITIES]
@@ -547,8 +556,13 @@ def _dxf_completeness(
         "max_nesting_depth": MAX_DXF_NESTING_DEPTH,
         "max_render_entities": MAX_DXF_RENDER_ENTITIES,
     }
-    comparison_complete = units_known and not (
-        analysis_truncated or unsupported or render_only or budget_exceeded or cyclic
+    # An empty multiset or a reader-repaired model cannot establish
+    # equality of the two original drawings, even for supported entities.
+    comparison_complete = (
+        modelspace_entity_count > 0
+        and units_known
+        and audit_clean
+        and not (analysis_truncated or unsupported or render_only or budget_exceeded or cyclic)
     )
     render_eligible = not (
         unsupported
@@ -626,7 +640,7 @@ def _completeness_issues(completeness: DxfCompleteness) -> list[AuditIssue]:
 def _dxf_fingerprints(
     data: bytes,
 ) -> tuple[Counter[str], dict[str, str], DxfCompleteness]:
-    document, _auditor = _read_dxf(data)
+    document, auditor = _read_dxf(data)
     modelspace = document.modelspace()
     entity_count = len(modelspace)
     entities = list(islice(iter(modelspace), MAX_DXF_MODELSPACE_ENTITIES + 1))
@@ -635,6 +649,7 @@ def _dxf_fingerprints(
         entities,
         entity_count,
         units_known=_has_single_dxf_unit(data, int(document.units)),
+        audit_clean=not (auditor.has_errors or auditor.has_fixes),
     )
     xref_names = set(completeness.xref_names)
     fingerprints: Counter[str] = Counter()
@@ -672,7 +687,11 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
     unit_code = int(document.units)
     units_known = _has_single_dxf_unit(data, unit_code)
     completeness = _dxf_completeness(
-        document, entities, modelspace_entity_count, units_known=units_known
+        document,
+        entities,
+        modelspace_entity_count,
+        units_known=units_known,
+        audit_clean=not (auditor.has_errors or auditor.has_fixes),
     )
     entities = entities[:MAX_DXF_MODELSPACE_ENTITIES]
     entity_counts = Counter(entity.dxftype() for entity in entities)
@@ -957,7 +976,7 @@ def _ifc_entity_signature(entity: Any) -> str:
     fields: dict[str, Any] = {"ifc_class": entity.is_a()}
     for key in ("Name", "Description", "ObjectType", "Tag", "PredefinedType"):
         if hasattr(entity, key):
-            fields[key] = _round_value(getattr(entity, key, None))
+            fields[key] = _canonical_value(getattr(entity, key, None), digits=6)
     relationships = getattr(entity, "ContainedInStructure", None) or []
     if relationships:
         container = relationships[0].RelatingStructure
@@ -1324,6 +1343,8 @@ def _compare_artifacts_uncached(
             ) = _isolated_dxf_fingerprints(candidate_data)
             comparison_complete = (
                 not units_need_confirmation
+                and baseline.status != "failed_verification"
+                and candidate.status != "failed_verification"
                 and baseline_completeness.comparison_complete
                 and candidate_completeness.comparison_complete
             )

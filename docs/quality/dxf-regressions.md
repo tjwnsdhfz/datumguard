@@ -32,6 +32,23 @@ uv run --frozen pytest -q tests/test_dxf_revision_regression.py tests/test_dxf_l
 - **Line endings.** On a generated machine drawing, replacing LF with CRLF changes the file hash while preserving the measurements.
 - **Floor plans.** Add a divider to a 12 × 8 m plan. One half can remain closed even when the outer boundary has a 300 mm gap. That half must not yield a passing 48 m² result. The test with a required 1 mm closure tolerance accepts an unambiguous 1 mm gap and reports 96 m². A 1.0001 mm gap blocks export. Original vertices are preserved. The tolerance belongs to this test, not a building code.
 
+### Precision and eligibility
+
+Run `uv run --frozen pytest -q tests/test_dxf_revision_precision.py` for these edge cases. The test writes each revision to DXF and reads it back.
+
+| Case | What changes | Expected comparison |
+| --- | --- | --- |
+| Object coordinate system | The X component of a unit extrusion vector crosses 1/64. | A 1,000 mm segment switches world direction. Keep the original vector components. |
+| Lightweight polyline | A 10,000,000 mm chord gains a bulge of 0.0000004. | The 2 mm sagitta, start width and end width can each affect the fingerprint. |
+| Classic polyface | The same four vertices form two triangles across the other diagonal. | The center height changes from 15 to 0 mm. Signed indices also encode hidden edges. |
+| Spline | A control or fit point moves 2 mm near X = 1,000,000,000 mm. | Compare numeric coordinates even when an array's display text looks identical. |
+| Same line in ASCII and binary DXF | Only the encoding changes. | File bytes differ and the measured entity definitions match. |
+| Empty model space or automatic repair | The two measured subsets could match. | Withhold the overall equality verdict. See each file's audit for the reason. |
+
+The DXF comparison checks saved entity definitions at their parsed precision. Different definitions can describe the same shape. A reported change can also be smaller than a particular project's working tolerance. The rounded extents displayed in a report do not determine the verdict.
+
+See Autodesk's [arbitrary axis algorithm](https://help.autodesk.com/cloudhelp/2025/ENU/AutoCAD-DXF/files/GUID-E19E5B42-0CC7-4EBA-B29F-5E1D595149EE.htm) and [VERTEX group codes](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-0741E831-599E-4CBF-91E1-8ADBCFD6556D.htm), plus the ezdxf notes on [bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html) and [recovery](https://ezdxf.readthedocs.io/en/stable/drawing/recover.html).
+
 ## 3. Check what is still unknown
 
 The offline tool reads a bounded part of the header. It cannot prove full geometry or block scaling. In the web comparison, changing a file or switching modes clears old evidence and download links. Cancelling the browser request does not establish that the server has stopped work.

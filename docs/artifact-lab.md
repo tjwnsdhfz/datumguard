@@ -8,7 +8,7 @@ FreeCAD, Revit 등 외부 CAD에서 만든 기존 `DXF`, `STEP`/`STP`, `IFC` 파
 
 | Format | 독립 reader | 측정·감사 항목 | Revision compare |
 |---|---|---|---|
-| DXF | isolated `ezdxf recover` + auditor | version, `$INSUNITS`, layer/entity, extents, XDATA, support matrix, block budget, SVG | 완전성 gate가 열린 entity의 geometry fingerprint와 handle 변화 |
+| DXF | ASCII `recover.read` · 바이너리 `readfile` + 감사 | version, `$INSUNITS`, layer/entity, extents, XDATA, support matrix, block budget, SVG | 완전성 gate가 열린 entity의 geometry fingerprint와 handle 변화 |
 | STEP | isolated CadQuery/OpenCascade worker | schema, unit, shape validity, solid/face/edge, volume, area, bbox, cylinder, tessellation | kernel metric delta |
 | IFC | IfcOpenShell | schema, SI unit, product/type/spatial count, duplicate `GlobalId`, orphan product | `GlobalId` 추가·삭제·속성 변화 |
 
@@ -30,9 +30,22 @@ STEP reader는 웹/API process와 분리된 worker에서 실행해 OpenCascade�
 modelspace/entity/block 수, 최대 nesting depth, 순환 참조, XREF 이름과 초과 budget을 반환한다.
 revision compare도 top-level `support_matrix_version`과 `comparison_complete`를 반환한다.
 
-다음 중 하나라도 있으면 원본 hash와 가능한 측정 evidence는 유지하지만 상태를
-`needs_confirmation`으로 제한하고 `same_geometry_multiset=null`을 반환한다.
+비교 화면에서 `FILE BYTES`는 두 파일의 바이트가 같은지 나타낸다. 형상 판정은 그 아래에서
+따로 확인한다. 예를 들어 같은 선을 ASCII DXF와 바이너리 DXF로 저장하면 바이트는 다르지만
+두 파일에서 읽은 선의 정의는 일치할 수 있다. 형상 판정을 보류한 경우 기준 파일과 수정 파일의
+단위, 지원 범위, 진단 코드를 각각 확인한다.
 
+형상 비교에는 읽어 낸 숫자의 정밀도를 유지한다. 화면에서 좌표가 같은 값으로 반올림돼도
+객체 좌표계의 방향, 호의 굽음, 곡선의 제어점과 맞춤점이 달라지면 변경으로 표시한다.
+폴리페이스에서는 면을 연결하는 꼭짓점 순서와 숨김 모서리도 비교한다. 같은 형상을 다른 방식으로
+기록하거나 허용오차보다 작게 바꿔도 차이가 검출될 수 있다. [검증 사례](quality/dxf-regressions.md#precision-and-eligibility)
+
+모델 공간이 비어 있거나 복구할 수 없는 오류가 있으면 `failed_verification`으로 처리하고
+형상 동일 판정을 보류한다. 아래 조건에서도 전체 비교를 보류해 `same_geometry_multiset=null`을
+반환한다. 별도 오류가 없으면 상태는 `needs_confirmation`이다.
+
+- 파일을 읽는 중 자동 복구가 발생한 경우
+- 두 파일의 단위가 다르거나 단위를 확정할 수 없는 경우
 - `RENDER_ONLY` 또는 `UNSUPPORTED` entity
 - modelspace 100,000 entity, block definition 10,000개, nested/expanded entity 각각 250,000개 초과
 - INSERT 10,000개 또는 nesting depth 16단계 초과

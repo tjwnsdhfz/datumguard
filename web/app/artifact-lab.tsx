@@ -150,17 +150,21 @@ function DxfPreview({ svg, filename }: { svg: string; filename: string }) {
   );
 }
 
-function AuditEvidence({ result }: { result: AuditResult }) {
+function AuditEvidence({ result, side }: { result: AuditResult; side?: "baseline" | "candidate" }) {
+  const titleId = side ? `${side}-evidence-title` : "artifact-evidence-title";
+  const units = result.issues.some(issue => issue.code === "DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED")
+    ? "UNCONFIRMED"
+    : String(result.summary.units ?? "—");
   const typeCounts = (result.summary.type_counts || result.summary.entity_types || {}) as Record<
     string,
     number
   >;
   return (
-    <section className="lab-evidence" aria-labelledby="artifact-evidence-title" data-testid="artifact-audit-results">
+    <section className="lab-evidence" aria-labelledby={titleId} data-testid={side ? `${side}-evidence` : "artifact-audit-results"}>
       <div className="lab-result-heading">
         <div>
-          <span>INDEPENDENT ARTIFACT EVIDENCE</span>
-          <h2 id="artifact-evidence-title">{result.filename}</h2>
+          <span>{side ? `${side.toUpperCase()} · FILE AUDIT` : "INDEPENDENT ARTIFACT EVIDENCE"}</span>
+          <h2 id={titleId}>{result.filename}</h2>
           <p>원본 파일은 변경하지 않았으며, 이 결과는 contract 승인이나 제작 인증이 아닙니다.</p>
         </div>
         <div className={`lab-status ${result.status}`} role="status">
@@ -186,13 +190,19 @@ function AuditEvidence({ result }: { result: AuditResult }) {
       </div>
 
       {result.dxf_completeness && (
-        <section className="lab-completeness" data-testid="dxf-completeness-gate">
+        <section className="lab-completeness" data-testid={side ? undefined : "dxf-completeness-gate"}>
           <div className="lab-panel-label">
-            <span>DXF COMPLETENESS GATE · {result.dxf_completeness.support_matrix_version}</span>
-            <b>{result.dxf_completeness.comparison_complete ? "COMPLETE" : "LIMITED"}</b>
+            <span>{side ? "DXF ENTITY SUPPORT" : "DXF COMPLETENESS GATE"} · {result.dxf_completeness.support_matrix_version}</span>
+            {(!side || !result.dxf_completeness.comparison_complete) && (
+              <b>{result.dxf_completeness.comparison_complete ? "COMPLETE" : "LIMITED"}</b>
+            )}
           </div>
           <div className="lab-completeness-stats">
-            <article><span>Equality claim</span><strong>{result.dxf_completeness.comparison_complete ? "ALLOWED" : "BLOCKED"}</strong></article>
+            {side ? (
+              <article><span>Drawing units</span><strong>{units}</strong></article>
+            ) : (
+              <article><span>Equality claim</span><strong>{result.dxf_completeness.comparison_complete ? "ALLOWED" : "BLOCKED"}</strong></article>
+            )}
             <article><span>Block depth</span><strong>{result.dxf_completeness.max_nesting_depth}</strong></article>
             <article><span>Expanded estimate</span><strong>{result.dxf_completeness.estimated_expanded_entity_count.toLocaleString()}</strong></article>
             <article><span>Render gate</span><strong>{result.dxf_completeness.render_eligible ? "OPEN" : "BLOCKED"}</strong></article>
@@ -260,11 +270,18 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
     string,
     { before: unknown; after: unknown; delta: number | null; unit: string | null }
   >;
+  const canCompareGeometry = result.comparison_complete === true
+    && result.status !== "failed_verification"
+    && typeof geometry?.same_geometry_multiset === "boolean";
+  const hashesAvailable = result.baseline.artifact_hash && result.candidate.artifact_hash;
   return (
     <section className="lab-compare-evidence" aria-labelledby="revision-title" data-testid="artifact-compare-results">
       <div className="lab-result-heading">
         <div><span>REVISION INTELLIGENCE</span><h2 id="revision-title">Baseline → Candidate</h2><p>두 원본 hash와 format별 deterministic diff를 함께 보존합니다.</p></div>
-        <div className={`lab-status ${result.status}`} role="status"><strong>{result.same_artifact ? "IDENTICAL" : "CHANGED"}</strong><small>{result.format?.toUpperCase() || "MISMATCH"}</small></div>
+        <div className={`lab-status ${result.status}`} role="status">
+          <strong>FILE BYTES {!hashesAvailable ? "UNKNOWN" : result.same_artifact ? "IDENTICAL" : "CHANGED"}</strong>
+          <small>{result.format?.toUpperCase() || "MISMATCH"}</small>
+        </div>
       </div>
       <div className="lab-compare-hashes">
         <article><span>BASELINE</span><code>{result.baseline_hash}</code></article>
@@ -273,9 +290,10 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
       {result.support_matrix_version && (
         <div className="lab-comparison-gate" data-testid="dxf-comparison-completeness">
           <span>DXF SUPPORT MATRIX {result.support_matrix_version}</span>
-          <strong>{result.comparison_complete ? "COMPLETE GEOMETRY COMPARISON" : "PARTIAL · EQUALITY NOT CLAIMED"}</strong>
+          <strong>{canCompareGeometry ? "COMPLETE GEOMETRY COMPARISON" : "PARTIAL · EQUALITY NOT CLAIMED"}</strong>
         </div>
       )}
+      {result.error && <p role="alert">{result.error.code} · {result.error.message}</p>}
       {result.format === "dxf" && deltas["drawing-units"] && (
         <p role="note" data-testid="dxf-unit-warning">
           도면 단위가 서로 다르거나 불분명합니다. 위 표시는 파일 내용의 변경 여부입니다.
@@ -287,7 +305,7 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
           <article><span>Added geometry</span><strong>{String(geometry.added_entity_count ?? 0)}</strong></article>
           <article><span>Removed geometry</span><strong>{String(geometry.removed_entity_count ?? 0)}</strong></article>
           <article><span>Changed handles</span><strong>{String(geometry.changed_handle_count ?? 0)}</strong></article>
-          <article><span>Same multiset</span><strong>{geometry.same_geometry_multiset === null ? "NOT CLAIMED" : geometry.same_geometry_multiset ? "YES" : "NO"}</strong></article>
+          <article><span>Same geometry multiset</span><strong data-testid="geometry-match">{!canCompareGeometry ? "NOT CLAIMED" : geometry.same_geometry_multiset ? "YES" : "NO"}</strong></article>
         </div>
       )}
       {ifcRevision && (
@@ -306,7 +324,8 @@ function ComparisonEvidence({ result }: { result: ComparisonResult }) {
           {Object.entries(deltas).map(([id, item]) => <tr key={id}><td><code>{id}</code></td><td>{String(item.before ?? "—")}</td><td>{String(item.after ?? "—")}</td><td>{item.delta === null ? "—" : item.delta.toLocaleString()}</td><td>{item.unit || "—"}</td></tr>)}
         </tbody></table></div>
       </div>
-      <AuditEvidence result={result.candidate} />
+      {result.baseline.format === "dxf" && <AuditEvidence side="baseline" result={result.baseline} />}
+      <AuditEvidence side="candidate" result={result.candidate} />
     </section>
   );
 }
