@@ -1,12 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { apiPostJson } from "@/lib/api-client";
 import plan from "./plan.json";
 import s from "./wall.module.css";
 
 const repo = "https://github.com/tjwnsdhfz/datumguard";
+const notebook = "https://colab.research.google.com/gist/tjwnsdhfz/e360ceacbdd4a4d3862c7a8faaaef071/datumguard-cad-checks.ipynb";
+
+function subscribeLanguage(change: () => void) {
+  window.addEventListener("languagechange", change);
+  return () => window.removeEventListener("languagechange", change);
+}
+
 type Kind = "gap" | "closed";
 type Check = { state: "idle" | "pending" | "error" | "blocked" } |
   { state: "passed"; zip: string };
@@ -65,8 +72,14 @@ function Drawing({ gap, label }: { gap: boolean; label: string }) {
   </svg>;
 }
 
-export default function WallCheck() {
-  const [en, setEn] = useState(false);
+export default function WallCheck({ initialEnglish = false }: { initialEnglish?: boolean }) {
+  const browserEnglish = useSyncExternalStore(
+    subscribeLanguage,
+    () => !!navigator.language && !/^ko(?:-|$)/i.test(navigator.language),
+    () => initialEnglish,
+  );
+  const [override, setEn] = useState<boolean>();
+  const en = override ?? (initialEnglish || browserEnglish);
   const t = (ko: string, english: string) => en ? english : ko;
   const [results, setResults] = useState<Record<Kind, Check>>({
     gap: { state: "idle" }, closed: { state: "idle" },
@@ -113,7 +126,10 @@ export default function WallCheck() {
               <div role="status" data-testid={"result-" + kind} className={s.result} data-state={r.state}>
                 {r.state === "idle" && t("검사 전", "Ready to check")}
                 {r.state === "pending" && t("첫 연결에는 1분 이상 걸릴 수 있습니다.", "The server may take over a minute to wake up.")}
-                {r.state === "error" && t("결과를 확인할 수 없습니다. 잠시 후 다시 검사해 주세요.", "No reliable result. Please retry shortly.")}
+                {r.state === "error" && <>
+                  {t("검사 결과를 받지 못했습니다. 다시 시도해 주세요.", "No reliable result. Please retry shortly.")}{" "}
+                  <a href={notebook}>{t("Colab에서 직접 검사", "Run the Python check in Colab")} ↗</a>
+                </>}
                 {r.state === "blocked" && <><strong>{t("외벽이 닫히지 않아 내보내기 차단", "Open perimeter · export blocked")}</strong><code>DG_ARCH_EXTERIOR_OPEN</code></>}
                 {r.state === "passed" && <><strong>{t("검사 통과 · 면적", "Passed · area")} 96 m²</strong>
                   <a data-testid="sample-download" download="datumguard-96m2.zip" href={"data:application/zip;base64," + r.zip}>
@@ -129,13 +145,14 @@ export default function WallCheck() {
           <p>{t("편집기에서 ‘300 mm open loop’를 선택하고 북쪽 벽의 끝점 X를 0으로 바꾼 뒤 검사해 보세요.",
             "Choose “300 mm open loop” in the editor, set the north wall’s end X to 0 and verify again.")}</p>
           <Link href="/">{t("평면 편집기 열기", "Open floor plan editor")} →</Link>
+          <a href={notebook}>{t("DXF · STEP · IFC 실습", "Run the DXF, STEP & IFC notebook")} ↗</a>
         </div>
         <div>
           <h2>{t("어떤 오류를 더 잡아야 할까요?", "What should we catch next?")}</h2>
           <p>{t("민감한 도면은 제외하고 겪은 문제를 알려주세요. 유용했다면 GitHub에서 Star로 저장할 수 있습니다.",
             "Tell us about a drawing error without sharing sensitive files. Star the repo if this helped.")}</p>
           <a href={repo + "/discussions"}>{t("의견 남기기", "Give feedback")} ↗</a>
-          <a href={repo}>☆ GitHub</a>
+          <a href={repo}>{t("☆ GitHub에서 저장", "☆ Star on GitHub")}</a>
         </div>
       </div>
       <footer>{t("도면 검증 예제입니다. 구조 안전이나 법규 적합성을 판정하지 않습니다.", "This example checks geometry only. It cannot certify safety or code compliance.")}　<Link href="/privacy">{t("개인정보 안내", "Privacy")}</Link></footer>

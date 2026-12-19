@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ locale: "ko-KR" });
+
 const endpoint = "**/api/v1/architecture/designs/run";
 
 async function runSample(page: Page, sample: "gap" | "closed") {
@@ -49,7 +51,31 @@ test("a network interruption cannot unlock the sample and a fresh check can reco
   await check.click();
   await failure;
   await expect(check).toBeEnabled();
+  await expect(page.getByTestId("result-closed").getByRole("link")).toHaveAttribute(
+    "href", /^https:\/\/colab\.research\.google\.com\/gist\/tjwnsdhfz\//,
+  );
   await expect(page.getByTestId("sample-download")).toBeHidden();
   expect((await runSample(page, "closed")).status).toBe("passed");
   await expect(page.getByTestId("sample-download")).toBeVisible();
+});
+
+test("the English URL works in Korean and switching keeps the check result", async ({ page }) => {
+  await page.goto("/try/en");
+  await expect(page.getByRole("heading", { name: "What if a wall stops 300 mm short?" })).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /\/try\/en$/);
+  await expect(page.getByRole("link", { name: /Run the DXF/ })).toHaveAttribute("href", /datumguard-cad-checks\.ipynb$/);
+  await runSample(page, "closed");
+  await page.getByRole("button", { name: "한국어" }).click();
+  await expect(page.getByTestId("result-closed")).toContainText("검사 통과");
+  await expect(page.getByTestId("sample-download")).toBeVisible();
+});
+
+test.describe("international visitors on existing links", () => {
+  test.use({ locale: "en-GB" });
+  test("offers English on /try with a Korean switch", async ({ page }) => {
+    await page.goto("/try");
+    await expect(page.locator("main")).toHaveAttribute("lang", "en");
+    await page.getByRole("button", { name: "한국어" }).click();
+    await expect(page.locator("main")).toHaveAttribute("lang", "ko");
+  });
 });

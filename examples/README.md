@@ -1,8 +1,10 @@
 # Three CAD checks you can reproduce
 
-[Try the floor plan in your browser](https://datumguard-tjwnsdhfz.vercel.app/try) · [설치 없이 벽 끊김 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try)
+[Try the floor plan in your browser](https://datumguard-tjwnsdhfz.vercel.app/try/en) · [설치 없이 벽 끊김 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try)
 
 Each example uses synthetic files from this repository. It compares a baseline with a deliberate change, prints the differences and checks the expected results with assertions. Use the local commands below to run the full comparisons. No API key or commercial CAD software is needed.
+
+[Open the tested notebook in Google Colab](https://colab.research.google.com/gist/tjwnsdhfz/e360ceacbdd4a4d3862c7a8faaaef071/datumguard-cad-checks.ipynb) · The notebook uses a pinned version of the samples. Run setup first, then select one case. Use synthetic inputs only.
 
 ## Run one example
 
@@ -19,7 +21,7 @@ For STEP or IFC, replace the last command with the corresponding command below. 
 
 ### [DXF · Is it just the re-save?](dxf_check.py)
 
-A 300 mm gap in a 12 × 8 m plan blocks export. The script explicitly revises the north wall endpoint and checks the exported DXF hash and 96 m² gross area. Then ezdxf saves the same geometry again. That control passes. Moving just the wall centerline by 300 mm while retaining the reviewed input triggers `DG_ARCH_WALL_CENTERLINE_MISMATCH`.
+A 300 mm gap in a 12 × 8 m plan blocks export. The script explicitly revises the north wall endpoint and checks the exported DXF hash and 96 m² gross area. Then ezdxf saves the same geometry again. That control passes. Moving only the south wall’s `LINE` from Y = 0 to Y = 300 mm leaves its `LWPOLYLINE` footprint at Y = −100 to +100 mm. This triggers `DG_ARCH_WALL_CENTERLINE_MISMATCH`.
 
 Try changing the second offset in `(0, 300)` to `10` mm. The reader still compares against the original closed plan. This check expects the layers and metadata written by DatumGuard.
 
