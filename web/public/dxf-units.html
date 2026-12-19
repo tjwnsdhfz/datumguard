@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Check a DXF file's declared units in your browser. Read $INSUNITS and compare mm, cm, m, feet and inches. No upload or sign-in.">
+<link rel="icon" href="data:,">
+<link rel="canonical" href="https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html">
+<title>DXF unit checker · Read $INSUNITS locally | DatumGuard</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5ef;color:#142e30;font:16px/1.55 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:960px;width:92%;margin:auto}
+nav,footer,.bar,.actions,.scale{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+nav{padding:20px 0;border-bottom:1px solid #b4c3be}
+nav strong{font-size:22px;letter-spacing:-.06em;margin-right:auto}
+a{color:#075c51;text-underline-offset:4px}
+nav a,.actions,footer{font-size:14px}
+button,select,input{font:inherit;color:inherit;border:1px solid #96aaa3;border-radius:7px;background:#fff;padding:10px 14px;min-height:44px}
+button,select{cursor:pointer}button:hover{background:#e1f5eb}
+:focus-visible{outline:3px solid #bf671e;outline-offset:4px}
+nav button{padding:6px 12px;font-size:14px}
+header{margin:38px 0 24px}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.055em;line-height:1.1;margin:12px 0}
+p{margin:8px 0}header p,footer,aside{color:#465e5b}
+code,.mono{font:14px/1.5 ui-monospace,monospace;letter-spacing:.02em}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+section{background:white;border:1px solid #cbd6d2;border-radius:14px;padding:clamp(18px,3vw,30px);min-width:0}
+h2{margin:0 0 22px;font-size:18px;letter-spacing:-.03em}
+#drop{background:#122e33;color:#f5fffa;border:1px solid transparent;display:flex;flex-direction:column;justify-content:space-between}
+#drop.hot{outline:4px solid #26806c}
+#drop p{color:#c2d6d5;font-size:14px}
+#pick{color:#072c27;background:#8af3cc;border:0;font-weight:700;width:100%}
+#pick:hover{background:#b3ffde}
+#sample{color:white;background:none;border:0;text-decoration:underline;text-underline-offset:4px;padding:6px 0}
+svg{width:100%;margin:4px auto 16px;max-height:106px}
+#unit{display:block;font:600 clamp(24px,3.5vw,34px)/1.3 system-ui;letter-spacing:-.04em}
+#result{min-height:130px;border-bottom:1px solid #ced8d3;margin-bottom:18px;padding-bottom:16px}
+#result[data-state="warn"]{color:#944317}
+#reason,#ratio{font-size:15px}
+.scale{align-items:stretch;gap:9px;margin:8px 0 12px}
+.scale>*{min-width:0;flex:1}
+#ratio{font-weight:650;color:#005c4d}
+#equiv{font:600 18px/1.6 ui-monospace,monospace}
+label{font-size:14px;font-weight:650}
+.actions{margin-top:14px;justify-content:space-between}
+#reset{background:transparent;padding:6px 12px}
+aside{margin:26px 0;font-size:14px;max-width:90ch}
+footer{margin-top:24px;border-top:1px solid #b4c3be;padding:18px 0 36px;justify-content:space-between}
+[hidden]{display:none!important}
+@media(max-width:690px){.grid{grid-template-columns:1fr}header{margin:26px 0 20px}#result{min-height:0}nav{gap:10px}svg{max-height:75px}h2{margin-bottom:14px}}
+</style>
+</head>
+<body>
+<main>
+<nav><strong>DatumGuard</strong><button id="lang" type="button">한국어</button><a href="https://github.com/tjwnsdhfz/datumguard">GitHub ↗</a></nav>
+<header>
+<span class="mono">DXF　 /　 $INSUNITS</span>
+<h1 data-ko="DXF 도면의 단위는 무엇인가요?">Which units does your DXF declare?</h1>
+<p data-ko="도면을 보내지 않고 브라우저 안에서 파일의 단위 설정을 확인하세요.">Check the header before you import. Your file stays on this device.</p>
+</header>
+<noscript>This local reader requires JavaScript. 자바스크립트를 켜 주세요.</noscript>
+<div class="grid">
+<section id="drop">
+<h2 data-ko="01　텍스트 DXF 선택">01　Choose a text DXF</h2>
+<svg viewBox="0 0 380 94" aria-hidden="true">
+<g stroke="#91c2b8" stroke-width="1" fill="none">
+<path d="M20 56H360M20 28V76M360 28V76M8 67L32 45M348 67L372 45M105 39V56M190 30V56M275 39V56"/>
+<path d="M37 48v8m17-8v8m17-8v8m17-8v8m34-8v8m17-8v8m17-8v8m17-8v8m34-8v8m17-8v8m17-8v8m17-8v8m34-8v8m17-8v8m17-8v8m17-8v8"/>
+</g>
+<g fill="#8af3cc" text-anchor="middle" font-size="15" font-family="monospace">
+<text x="20" y="21">0</text><text x="190" y="21">500</text><text x="360" y="21">1000</text>
+</g></svg>
+<input id="file" type="file" accept=".dxf" hidden>
+<button type="button" id="pick" data-ko="DXF 파일 선택">Choose a DXF file</button>
+<p data-ko="이곳에 파일 한 개를 놓아도 됩니다. 최대 첫 1 MiB만 읽습니다.">Or drop one file here. Reads up to the first 1 MiB.</p>
+<button type="button" id="sample" data-ko="인치 단위 예제 보기">Try an inch-based sample</button>
+</section>
+<section>
+<h2 data-ko="02　단위 비교">02　Compare units</h2>
+<div id="result" role="status" aria-live="polite">
+<span id="unit"></span><p id="reason"></p><code id="evidence"></code>
+</div>
+<label for="length" data-ko="도면상의 길이 → 환산할 단위">Drawing length → convert to</label>
+<div class="scale"><input type="number" id="length" min="0" max="1000000000000" step="any" value="1000" inputmode="decimal">
+<select id="target" aria-label="Target unit / 환산할 단위"><option>mm</option><option>cm</option><option>m</option><option>in</option><option>ft</option></select></div>
+<div aria-live="polite"><p id="equiv"></p><p id="ratio"></p></div>
+<div class="actions"><button type="button" id="reset" data-ko="초기화">Reset</button><a href="https://github.com/tjwnsdhfz/datumguard/tree/main/examples" data-ko="상세 로컬 검사 ↗">Detailed local check ↗</a></div>
+</section>
+</div>
+<aside>
+<p data-ko="모형 공간의 헤더 설정만 읽습니다. 실제 물체 크기와 블록별 배율은 별도로 확인하세요. DWG와 바이너리 DXF는 지원하지 않습니다.">This reads the modelspace unit setting only. Check physical dimensions and block scaling separately. DWG and binary DXF are unsupported.</p>
+<p data-ko="파일과 검사 결과를 전송하거나 저장하지 않습니다. 오프라인 사용 시 이 HTML 파일을 저장해 여세요.">No upload or saved results. Save this single HTML file to use it offline.</p>
+</aside>
+<footer>
+<a href="https://datumguard-tjwnsdhfz.vercel.app/try/en" id="demo" data-ko="300 mm 벽 틈 실험 →">Try the 300 mm wall gap →</a>
+<a href="https://github.com/tjwnsdhfz/datumguard/discussions" data-ko="도면 없이 의견 남기기 ↗">Give feedback without sharing a file ↗</a>
+<a href="https://github.com/tjwnsdhfz/datumguard" data-ko="☆ GitHub에서 저장">☆ Star on GitHub</a>
+</footer>
+</main>
+<script>
+"use strict";
+
+const el = id => document.getElementById(id);
+const labels = Array.from(document.querySelectorAll("[data-ko]"), node => [node,node.textContent]);
+const units = new Map([
+  [1,["in",25.4,"Inches","인치"]], [2,["ft",304.8,"Feet","피트"]],
+  [4,["mm",1,"Millimetres","밀리미터"]], [5,["cm",10,"Centimetres","센티미터"]],
+  [6,["m",1000,"Metres","미터"]], [7,["km",1000000,"Kilometres","킬로미터"]]
+]);
+const messages = {
+  idle:["Waiting for a DXF","Select a file or try the sample.","파일 선택 전","파일 또는 예제를 선택하세요."],
+  busy:["Reading…","Checking the header.","읽는 중…","헤더를 확인하고 있습니다."],
+  missing:["No unit declared","No $INSUNITS in the header. Check a known dimension.","단위 정보 없음","헤더에 $INSUNITS가 없습니다. 알고 있는 치수와 대조하세요."],
+  zero:["Unitless","Ask the author which unit to use.","단위 미지정","작성자에게 사용 단위를 확인하세요."],
+  unknown:["Other unit code","Check the code in your CAD software.","기타 단위 코드","CAD에서 해당 코드의 의미를 확인하세요."],
+  invalid:["Inconclusive","Select one text DXF with a complete, unambiguous header in the first 1 MiB.","확인 불가","첫 1 MiB에 온전한 헤더가 있는 텍스트 DXF 한 개를 선택하세요. 중복 단위는 해석하지 않습니다."],
+  format:["Unsupported format","Export an ASCII DXF from your CAD software.","지원하지 않는 형식","CAD에서 ASCII DXF로 내보내세요."]
+};
+let ko = navigator.language.startsWith("ko"), current = {state:"idle"}, revision = 0;
+const tr = (english,korean) => ko ? korean : english;
+const limit = 1024*1024;
+function parseHeader(text) {
+  const invalid = {state:"invalid"};
+  if (/^(AutoCAD Binary DXF|AC10\d\d)/i.test(text) || text.includes("\0")) return {state:"format"};
+  const lines = text.replace(/^\uFEFF/,"").split(/\r\n?|\n/);
+  let phase = 0, pending = false, afterUnit = false, unit;
+  for (let i=0; i+1<lines.length; i+=2) {
+    const rawCode = lines[i].trim(), value = lines[i+1].trim();
+    if (!/^\d{1,4}$/.test(rawCode)) return invalid;
+    const code = Number(rawCode);
+    if (code===999) continue;
+    if (afterUnit && code!==9 && code!==0) return invalid;
+    afterUnit=false;
+    if (phase===0) {
+      if (code!==0 || value!=="SECTION") return invalid;
+      phase=1;
+    } else if (phase===1) {
+      if (code!==2 || value!=="HEADER") return invalid;
+      phase=2;
+    } else if (pending) {
+      if (code!==70 || !/^\d{1,5}$/.test(value)) return invalid;
+      unit=Number(value);
+      afterUnit=true;
+      pending=false;
+    } else if (code===0) {
+      if (value!=="ENDSEC") return invalid;
+      if (unit===undefined) return {state:"missing"};
+      return {unit,state:units.has(unit)?"known":unit===0?"zero":"unknown"};
+    } else if (code===9 && value==="$INSUNITS") {
+      if (unit!==undefined) return invalid;
+      pending=true;
+    }
+  }
+  return invalid;
+}
+function convert() {
+  const source=units.get(current.unit), target = el("target").value;
+  el("ratio").textContent=el("equiv").textContent="";
+  el("target").disabled=el("length").disabled=!source;
+  if (!source) return;
+  const length=el("length").valueAsNumber;
+  const factor=source[1] / Array.from(units.values()).find(row => row[0]===target)[1];
+  const fmt=x=>Number(x.toPrecision(10)).toString();
+  el("ratio").textContent="1 "+source[0]+" ≈ "+fmt(factor)+" "+target;
+  el("equiv").textContent=Number.isFinite(length) && length>=0 && length<=1e12
+    ? fmt(length)+" "+source[0]+" ≈ "+fmt(length*factor)+" "+target
+    : tr("Enter a length from 0 to 10¹².","0부터 10¹² 사이의 길이를 입력하세요.");
+}
+function draw(result) {
+  current=result;
+  const source=units.get(result.unit), msg=messages[result.state];
+  el("result").dataset.state=source || ["idle","busy"].includes(result.state) ? "ready" : "warn";
+  el("unit").textContent=source ? source[ko?3:2]+" ("+source[0]+")" : msg[ko?2:0];
+  el("reason").textContent=source ? (result.sample ? tr("Synthetic sample","가상 예제") : tr("Declared modelspace unit","모형 공간에 지정된 단위")) : msg[ko?3:1];
+  el("evidence").textContent=result.unit===undefined ? "" : "$INSUNITS = "+result.unit;
+  convert();
+}
+function language() {
+  document.documentElement.lang=ko?"ko":"en";
+  for (const [node,en] of labels) node.textContent=tr(en,node.dataset.ko);
+  el("lang").textContent=tr("한국어","English");
+  el("demo").href="https://datumguard-tjwnsdhfz.vercel.app"+tr("/try/en","/try");
+  draw(current);
+}
+async function read(files) {
+  const turn=++revision;
+  if (files.length!==1) return draw({state:"invalid"});
+  const file=files[0];
+  if (!/\.dxf$/i.test(file.name)) return draw({state:"format"});
+  draw({state:"busy"});
+  try {
+    const text=await file.slice(0,limit).text();
+    if (turn===revision) draw(parseHeader(text));
+  } catch {
+    if (turn===revision) draw({state:"invalid"});
+  }
+}
+el("lang").onclick=()=>{ko=!ko; language();};
+el("pick").onclick=()=>el("file").click();
+el("file").onchange=event=>{read(event.target.files);event.target.value="";};
+el("drop").ondragover=event=>{event.preventDefault();el("drop").classList.add("hot");};
+el("drop").ondragleave=()=>el("drop").classList.remove("hot");
+el("drop").ondrop=event=>{
+  event.preventDefault();
+  el("drop").classList.remove("hot");
+  read(event.dataTransfer.files);
+};
+el("sample").onclick=()=>{
+  ++revision;
+  draw({...parseHeader("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n0\nEOF\n"),sample:true});
+};
+el("reset").onclick=()=>{
+  ++revision;
+  el("length").value="1000";
+  el("target").value="mm";
+  draw({state:"idle"});
+};
+el("length").oninput=el("target").onchange=convert;
+language();
+</script>
+</body>
+</html>

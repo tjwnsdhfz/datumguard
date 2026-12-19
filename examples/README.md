@@ -2,9 +2,24 @@
 
 [Try the floor plan in your browser](https://datumguard-tjwnsdhfz.vercel.app/try/en) · [설치 없이 벽 끊김 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try)
 
-Each example uses synthetic files from this repository. It compares a baseline with a deliberate change, prints the differences and checks the expected results with assertions. Use the local commands below to run the full comparisons. No API key or commercial CAD software is needed.
+The three comparison examples use synthetic files from this repository. Each compares a baseline with a deliberate change, prints the differences and checks the expected results with assertions. Use the local commands below to run the full comparisons. No API key or commercial CAD software is needed.
 
 [Open the tested notebook in Google Colab](https://colab.research.google.com/gist/tjwnsdhfz/e360ceacbdd4a4d3862c7a8faaaef071/datumguard-cad-checks.ipynb) · The notebook uses a pinned version of the samples. Run setup first, then select one case. Use synthetic inputs only.
+
+## Check your own DXF
+
+[Open the unit checker](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html) or open `web/public/dxf-units.html` from this checkout offline. Drop in a text DXF. It reads the first 1 MiB locally for the modelspace `$INSUNITS` declaration. Try the inch sample and enter 10 to see 254 mm. Check a known physical dimension before applying a scale. Blocks can have their own units.
+
+For a read-only audit of a trusted ASCII DXF up to 20 MiB (or the configured limit if lower), install [uv](https://docs.astral.sh/uv/) and run these commands from the repository root. The first command downloads the dependencies once.
+
+```sh
+uv sync --frozen --no-dev --python 3.12
+uv run --offline --frozen --no-dev python examples/check_file.py "path/to/plan.dxf"
+```
+
+Exit 0 means the audit ran, 1 means review is needed, and 2 indicates an input or verification failure. The audit reports coverage and issue codes. It cannot establish design intent.
+
+**내 DXF 검사**　[단위 검사기](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)는 파일을 전송하지 않고 첫 1 MiB 안의 모형 공간 단위를 읽습니다. 인터넷 없이 쓰려면 저장소의 `web/public/dxf-units.html`을 열어 주세요. 실제 치수와 블록 배율은 따로 확인해야 합니다. 더 자세한 검사는 위 명령의 경로를 신뢰할 수 있는 ASCII DXF로 바꿔 실행하세요. 종료 코드 0은 검사 수행, 1은 추가 확인, 2는 입력 오류 또는 검증 실패입니다. 웹의 별도 `/intake` 화면은 서버에 파일을 전송하므로 기밀 도면에는 로컬 검사를 사용하세요.
 
 ## Run one example
 

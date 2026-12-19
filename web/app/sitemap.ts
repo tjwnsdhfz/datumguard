@@ -7,6 +7,12 @@ const SITE_LAST_MODIFIED = new Date("2026-07-13T00:00:00.000Z");
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     {
+      url: `${PRODUCTION_ORIGIN}/dxf-units.html`,
+      lastModified: new Date("2026-12-19T00:00:00.000Z"),
+      priority: 0.8,
+      changeFrequency: "monthly",
+    },
+    {
       url: `${PRODUCTION_ORIGIN}/try/en`,
       lastModified: new Date("2026-12-19T00:00:00.000Z"),
       priority: 0.9,

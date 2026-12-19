@@ -2,12 +2,16 @@
 
 **[Try a 300 mm wall gap in your browser →](https://datumguard-tjwnsdhfz.vercel.app/try/en)** · [벽이 끊긴 평면도 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try) · [MCP quickstart](docs/quality/agent-workflow-2026-12-18.md) · [Glama](https://glama.ai/mcp/servers/tjwnsdhfz/datumguard)
 
+**[Check your own DXF units locally](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)** · [내 DXF 단위 확인하기](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)
+
+Read `$INSUNITS` from a text DXF without uploading it. Compare a known length in mm, cm, m, inches or feet. [Run the local Python audit](examples/README.md#check-your-own-dxf) for more detail.
+
 DatumGuard reopens generated CAD files to check their geometry against the design requirements. Try two 12 × 8 m floor plans that differ at just one wall endpoint. No account, installation, API key or private drawings required.
 
 | Run each sample | What the independent DXF reader should find |
 | --- | --- |
-| [01 · Open corner](https://datumguard-tjwnsdhfz.vercel.app/try) | A 300 mm gap breaks the perimeter. Look for `DG_ARCH_EXTERIOR_OPEN`. Export is blocked. |
-| [02 · Closed corner](https://datumguard-tjwnsdhfz.vercel.app/try) | The perimeter closes. Check the 96 m² result and download the sample ZIP. |
+| [01 · Open corner](https://datumguard-tjwnsdhfz.vercel.app/try/en) | A 300 mm gap breaks the perimeter. Look for `DG_ARCH_EXTERIOR_OPEN`. Export is blocked. |
+| [02 · Closed corner](https://datumguard-tjwnsdhfz.vercel.app/try/en) | The perimeter closes. Check the 96 m² result and download the sample ZIP. |
 
 [Open in Google Colab](https://colab.research.google.com/gist/tjwnsdhfz/e360ceacbdd4a4d3862c7a8faaaef071/datumguard-cad-checks.ipynb) · [Run the Python examples](examples/README.md) · [DXF wall centerline](examples/dxf_check.py) · [STEP hole position](examples/step_check.py) · [IFC maintenance zones](examples/ifc_check.py) · [파이썬 예제 실행법](examples/README.md)
 
