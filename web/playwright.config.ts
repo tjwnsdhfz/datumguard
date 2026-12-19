@@ -57,6 +57,10 @@ export default defineConfig({
       reuseExistingServer: !isCI,
       timeout: 120_000,
       env: {
+        // The editor and wall demo tests share one loopback API. Together they
+        // submit ten architecture checks within a minute on a fast runner.
+        DATUMGUARD_ANON_HEAVY_RATE_LIMIT_PER_MINUTE:
+          process.env.DATUMGUARD_ANON_HEAVY_RATE_LIMIT_PER_MINUTE ?? "12",
         DATUMGUARD_CORS_ORIGINS:
           process.env.DATUMGUARD_CORS_ORIGINS ?? baseURL,
         DATUMGUARD_ENABLE_OPENBIM:

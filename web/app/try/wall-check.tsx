@@ -144,6 +144,8 @@ export default function WallCheck({ initialEnglish = false }: { initialEnglish?:
           <h2>{t("직접 바꿔 볼까요?", "Try your own edit")}</h2>
           <p>{t("편집기에서 ‘300 mm open loop’를 선택하고 북쪽 벽의 끝점 X를 0으로 바꾼 뒤 검사해 보세요.",
             "Choose “300 mm open loop” in the editor, set the north wall’s end X to 0 and verify again.")}</p>
+          <a href="/dxf-units.html">{t("내 DXF 단위 확인 · 업로드 없음", "Check my DXF units locally")} →</a>
+          <a href="/dxf-units.html" download="DatumGuard-DXF-units.html">{t("오프라인 단위 검사기 저장", "Save the offline unit checker")} ↓</a>
           <Link href="/">{t("평면 편집기 열기", "Open floor plan editor")} →</Link>
           <a href={notebook}>{t("DXF · STEP · IFC 실습", "Run the DXF, STEP & IFC notebook")} ↗</a>
         </div>
