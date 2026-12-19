@@ -6,6 +6,8 @@
 
 Read `$INSUNITS` from a text DXF without uploading it. Compare a known length in mm, cm, m, inches or feet. [Run the local Python audit](examples/README.md#check-your-own-dxf) for more detail.
 
+[Check block contents, hatch crossings and missing proxy definitions](examples/README.md#inspect-hatch-boundaries-block-definitions-and-export-losses)
+
 [Reproduce the DXF checks](docs/quality/dxf-regressions.md) · [단위와 가져오기 실습용 DXF 5개](examples/dxf-units/README.md)
 
 DatumGuard reopens generated CAD files to check their geometry against the design requirements. Try two 12 × 8 m floor plans that differ at just one wall endpoint. No account, installation, API key or private drawings required.

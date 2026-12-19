@@ -21,6 +21,32 @@ Exit 0 means the audit ran, 1 means review is needed, and 2 indicates an input o
 
 **내 DXF 검사**　[단위 검사기](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)는 파일을 전송하지 않고 첫 1 MiB 안의 모형 공간 단위를 읽습니다. 인터넷 없이 쓰려면 저장소의 `web/public/dxf-units.html`을 열어 주세요. 실제 치수와 블록 배율은 따로 확인해야 합니다. 더 자세한 검사는 위 명령의 경로를 신뢰할 수 있는 ASCII DXF로 바꿔 실행하세요. 종료 코드 0은 검사 수행, 1은 추가 확인, 2는 입력 오류 또는 검증 실패입니다. 웹의 별도 `/intake` 화면은 서버에 파일을 전송하므로 기밀 도면에는 로컬 검사를 사용하세요.
 
+### Inspect hatch boundaries, block definitions and export losses
+
+The single-file command above includes model and nested block hatch counts. It reports invalid, skipped and approximate results separately. It reads stored geometry without following external drawings or loading image pixels.
+
+To check whether a second **ASCII DXF** still defines the proxy handles in the first, use two trusted local exports.
+
+```sh
+uv run --offline --frozen --no-dev python examples/check_file.py --objects before.dxf after.dxf
+```
+
+This mode prints counts as JSON. Exit 0 means the tracked fields showed no discrepancy, 1 requests review and 2 means the inputs could not be checked. With `tracked: 0` there are no baseline proxy definitions to compare. A successful check cannot certify an entire drawing, a DWG file, dynamic behavior or identical image pixels.
+
+| Result | What to check in CAD |
+| --- | --- |
+| `missing_definitions` and `referenced_only` | A pointer can survive even when its target disappears. Check the source before replacing an export. |
+| `native_transitions` | A different record type now defines the handle. Verify the object in its authoring application. |
+| `owner_changes`, `dangling_owners`, `unresolved_owners` | Inspect the ownership chain. Missing or zero owner fields are counted separately from nonzero handles without a unique definition. |
+| `group97_changes`, `group99_changes`, `payload_changes` | Stored metadata or binary data differ. The comparison includes padding and group boundaries. |
+| `orphan_images_after`, `image_link_changes` | Check IMAGE-to-IMAGEDEF handle links. A valid link does not establish that the bitmap exists. |
+
+**한국어 안내**　원본과 재수출한 ASCII DXF를 순서대로 넣으면 프록시 정의 누락, 소유 관계 변경, 이미지 참조 이상을 집계합니다. `referenced_only`는 참조만 남고 객체 정의가 사라진 경우입니다. 원본을 덮어쓰기 전에 CAD에서 해당 객체를 확인하세요. 이미지 경로에 접근하거나 도면을 수정하지 않습니다.
+
+For Python callers, `audit_artifact(...).summary["deep_review"]` separates placements, model hatches, block hatches and stored dimensions. ASCII audits include an `objects` inventory. `compare_artifacts(...).comparison` can include `object_changes` as well as `geometry.definition_changes` and `geometry.partial_changes`. Only stable, unambiguous handle pairs participate in those definition comparisons. Keep full audit responses private because they can include drawing metadata and handles.
+
+For closed bulged polylines, the analytic test uses the parsed numbers and checks finite line and circular-arc spans. It examines at most 64 edges per loop and budgets 12,000 candidate pairs per drawing. A near-endpoint flag means within 10⁻⁸ of either chord length. This is a relative diagnostic threshold. Changing decimal precision can change the outcome. Area estimates for curved loops use sampling. A crossing or ambiguous contact withholds that loop's area. Check the reported coverage before interpreting a zero count. The budget can leave loops without an analytic test.
+
 ## Run one example
 
 Install [uv](https://docs.astral.sh/uv/), then run these commands in a terminal. The first run downloads Python and the locked CAD dependencies if needed.
