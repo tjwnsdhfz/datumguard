@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import struct
 import sys
 import tempfile
 import uuid
@@ -24,6 +25,7 @@ from ezdxf.addons.drawing.properties import RenderContext
 from ezdxf.addons.drawing.svg import SVGBackend
 from ezdxf.filemanagement import readfile
 from ezdxf.lldxf.const import DXFError
+from ezdxf.lldxf.tagger import ascii_tags_loader, binary_tags_loader
 
 from .artifact_models import (
     ArtifactAuditResponse,
@@ -233,6 +235,41 @@ def _read_dxf(data: bytes) -> tuple[Any, Any]:
     return recover.read(io.BytesIO(data), errors="strict")
 
 
+def _has_single_dxf_unit(data: bytes, unit_code: int) -> bool:
+    """Check the raw HEADER, since the document reader collapses duplicate keys."""
+    if not unit_code or ezdxf.units.unit_name(unit_code) == "unitless":
+        return False
+    if data.startswith(b"AutoCAD Binary DXF"):
+        tags = binary_tags_loader(data)
+    else:
+        stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="surrogateescape")
+        tags = ascii_tags_loader(stream)
+
+    found = False
+    in_header = False
+    try:
+        for code, value in tags:
+            if code == 0:
+                if in_header:
+                    return found and value == "ENDSEC"
+                if value != "SECTION":
+                    return False
+                section = next(tags)
+                in_header = section.code == 2 and section.value == "HEADER"
+                if not in_header:
+                    return False
+            elif in_header and code == 9 and value.strip().upper() == "$INSUNITS":
+                if found:
+                    return False
+                unit = next(tags)
+                if unit.code != 70 or int(unit.value) != unit_code:
+                    return False
+                found = True
+    except (DXFError, StopIteration, ValueError, TypeError, IndexError, struct.error):
+        return False
+    return False
+
+
 def _datumguard_xdata(entities: list[Any]) -> tuple[int, str | None]:
     count = 0
     design_kind: str | None = None
@@ -290,9 +327,21 @@ def _entity_payload(entity: Any) -> dict[str, Any]:
         attributes["points"] = _round_value(list(entity.get_points("xyseb")))
     elif entity_type == "POLYLINE":
         attributes["points"] = _round_value([vertex.dxf.location for vertex in entity.vertices])
+        if entity.is_2d_polyline:
+            # Each VERTEX describes the segment leaving it. Keep explicitly
+            # supplied widths distinct from omissions that can inherit defaults.
+            attributes["default_start_width"] = entity.dxf.default_start_width
+            attributes["default_end_width"] = entity.dxf.default_end_width
+            attributes["segments"] = [
+                (v.dxf.bulge, v.dxf.get("start_width"), v.dxf.get("end_width"))
+                for v in entity.vertices
+            ]
     elif entity_type == "SPLINE":
         attributes["control_points"] = _round_value(list(entity.control_points))
         attributes["fit_points"] = _round_value(list(entity.fit_points))
+        # Rounding a knot or weight can hide a change to the curve itself.
+        attributes["knots"] = list(entity.knots)
+        attributes["weights"] = list(entity.weights)
     elif entity_type in {"TEXT", "MTEXT"}:
         try:
             attributes["plain_text"] = entity.plain_text()
@@ -456,6 +505,8 @@ def _dxf_completeness(
     document: Any,
     entities: list[Any],
     modelspace_entity_count: int,
+    *,
+    units_known: bool,
 ) -> DxfCompleteness:
     analysis_truncated = modelspace_entity_count > MAX_DXF_MODELSPACE_ENTITIES
     analyzed_entities = entities[:MAX_DXF_MODELSPACE_ENTITIES]
@@ -496,7 +547,7 @@ def _dxf_completeness(
         "max_nesting_depth": MAX_DXF_NESTING_DEPTH,
         "max_render_entities": MAX_DXF_RENDER_ENTITIES,
     }
-    comparison_complete = not (
+    comparison_complete = units_known and not (
         analysis_truncated or unsupported or render_only or budget_exceeded or cyclic
     )
     render_eligible = not (
@@ -579,7 +630,12 @@ def _dxf_fingerprints(
     modelspace = document.modelspace()
     entity_count = len(modelspace)
     entities = list(islice(iter(modelspace), MAX_DXF_MODELSPACE_ENTITIES + 1))
-    completeness = _dxf_completeness(document, entities, entity_count)
+    completeness = _dxf_completeness(
+        document,
+        entities,
+        entity_count,
+        units_known=_has_single_dxf_unit(data, int(document.units)),
+    )
     xref_names = set(completeness.xref_names)
     fingerprints: Counter[str] = Counter()
     handles: dict[str, str] = {}
@@ -613,7 +669,11 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
     modelspace = document.modelspace()
     modelspace_entity_count = len(modelspace)
     entities = list(islice(iter(modelspace), MAX_DXF_MODELSPACE_ENTITIES + 1))
-    completeness = _dxf_completeness(document, entities, modelspace_entity_count)
+    unit_code = int(document.units)
+    units_known = _has_single_dxf_unit(data, unit_code)
+    completeness = _dxf_completeness(
+        document, entities, modelspace_entity_count, units_known=units_known
+    )
     entities = entities[:MAX_DXF_MODELSPACE_ENTITIES]
     entity_counts = Counter(entity.dxftype() for entity in entities)
     layer_counts = Counter(str(entity.dxf.layer) for entity in entities)
@@ -627,14 +687,14 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
             )
         )
 
-    unit_code = int(document.units)
     unit_name = "unitless" if unit_code == 0 else ezdxf.units.unit_name(unit_code)
-    if unit_code == 0:
+    if not units_known:
         issues.append(
             AuditIssue(
                 code="DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED",
                 severity="warning",
-                message="DXF의 $INSUNITS가 unitless입니다. 수치 판정 전에 단위를 확인해야 합니다.",
+                message="DXF의 $INSUNITS가 누락, 중복 또는 불명확합니다. 단위를 확인하세요.",
+                details={"parsed_unit_code": unit_code},
             )
         )
 
@@ -1214,6 +1274,7 @@ def _compare_artifacts_uncached(
     comparison: dict[str, Any] = {"metric_deltas": _metric_deltas(baseline, candidate)}
     support_matrix_version: str | None = None
     comparison_complete: bool | None = None
+    units_need_confirmation = False
 
     if baseline.format is None or candidate.format is None or baseline.format != candidate.format:
         issues.append(
@@ -1227,6 +1288,29 @@ def _compare_artifacts_uncached(
     elif baseline.format == "dxf":
         support_matrix_version = DXF_SUPPORT_MATRIX_VERSION
         comparison_complete = False
+        before_code = baseline.summary.get("unit_code")
+        units_need_confirmation = (
+            not before_code
+            or before_code != candidate.summary.get("unit_code")
+            or any(
+                issue.code == "DG_ARTIFACT_UNIT_CONFIRMATION_REQUIRED"
+                for issue in chain(baseline.issues, candidate.issues)
+            )
+        )
+        if units_need_confirmation:
+            # Preserve the raw coordinate comparison and counts, but never
+            # subtract lengths or assert equality without known common units.
+            deltas = comparison["metric_deltas"]
+            deltas["drawing-units"] = {
+                "before": baseline.summary.get("units"),
+                "after": candidate.summary.get("units"),
+                "delta": None,
+                "unit": "$INSUNITS",
+            }
+            for metric_id, row in deltas.items():
+                if metric_id.startswith("extent-"):
+                    row["delta"] = None
+                    row["unit"] = None
         try:
             (
                 baseline_fingerprints,
@@ -1239,7 +1323,8 @@ def _compare_artifacts_uncached(
                 candidate_completeness,
             ) = _isolated_dxf_fingerprints(candidate_data)
             comparison_complete = (
-                baseline_completeness.comparison_complete
+                not units_need_confirmation
+                and baseline_completeness.comparison_complete
                 and candidate_completeness.comparison_complete
             )
             added = candidate_fingerprints - baseline_fingerprints
@@ -1320,7 +1405,11 @@ def _compare_artifacts_uncached(
         or candidate.status == "failed_verification"
     ):
         status = "failed_verification"
-    elif baseline.status == "needs_confirmation" or candidate.status == "needs_confirmation":
+    elif (
+        units_need_confirmation
+        or baseline.status == "needs_confirmation"
+        or candidate.status == "needs_confirmation"
+    ):
         status = "needs_confirmation"
     else:
         status = "audited"
