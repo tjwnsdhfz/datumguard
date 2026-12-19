@@ -1,15 +1,15 @@
 # DatumGuard
 
-**[Try a 300 mm wall gap in your browser →](https://datumguard-tjwnsdhfz.vercel.app/try)** · [벽이 끊긴 평면도 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try) · [MCP quickstart](docs/quality/agent-workflow-2026-12-18.md) · [Glama](https://glama.ai/mcp/servers/tjwnsdhfz/datumguard)
+**[Try a 300 mm wall gap in your browser →](https://datumguard-tjwnsdhfz.vercel.app/try/en)** · [벽이 끊긴 평면도 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try) · [MCP quickstart](docs/quality/agent-workflow-2026-12-18.md) · [Glama](https://glama.ai/mcp/servers/tjwnsdhfz/datumguard)
 
-DatumGuard reopens generated CAD files to check their geometry against the design requirements. Try two 12 × 8 m floor plans that differ at just one wall endpoint. Select **EN** for English. No account, installation, API key or private drawings required.
+DatumGuard reopens generated CAD files to check their geometry against the design requirements. Try two 12 × 8 m floor plans that differ at just one wall endpoint. No account, installation, API key or private drawings required.
 
 | Run each sample | What the independent DXF reader should find |
 | --- | --- |
 | [01 · Open corner](https://datumguard-tjwnsdhfz.vercel.app/try) | A 300 mm gap breaks the perimeter. Look for `DG_ARCH_EXTERIOR_OPEN`. Export is blocked. |
 | [02 · Closed corner](https://datumguard-tjwnsdhfz.vercel.app/try) | The perimeter closes. Check the 96 m² result and download the sample ZIP. |
 
-[Run the Python examples](examples/README.md) · [DXF wall centerline](examples/dxf_check.py) · [STEP hole position](examples/step_check.py) · [IFC maintenance zones](examples/ifc_check.py) · [파이썬 예제 실행법](examples/README.md)
+[Open in Google Colab](https://colab.research.google.com/gist/tjwnsdhfz/e360ceacbdd4a4d3862c7a8faaaef071/datumguard-cad-checks.ipynb) · [Run the Python examples](examples/README.md) · [DXF wall centerline](examples/dxf_check.py) · [STEP hole position](examples/step_check.py) · [IFC maintenance zones](examples/ifc_check.py) · [파이썬 예제 실행법](examples/README.md)
 
 **What should we catch next?** [Describe a CAD error in Discussions](https://github.com/tjwnsdhfz/datumguard/discussions) with a small, non-sensitive example. If this check helped you, star the project to find it again.
 

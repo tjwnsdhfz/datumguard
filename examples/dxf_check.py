@@ -1,4 +1,4 @@
-"""Reopen a DXF, move a single wall centerline, then verify the saved bytes again."""
+"""Close the north corner, then test the south wall's centerline against its outline."""
 
 import json
 from base64 import b64decode
@@ -13,6 +13,25 @@ from datumguard.architecture_models import ArchitecturalPlanContract
 from datumguard.architecture_service import run_architecture_design, verify_architecture_only
 
 
+def south_wall(doc):
+    """Require one LINE and one closed LWPOLYLINE for the same wall, in any order."""
+
+    def find(query, kind):
+        (entity,) = (
+            item
+            for item in doc.modelspace().query(query)
+            if item.has_xdata("DATUMGUARD")
+            and {"entity_id=wall-south", f"entity_type={kind}"}
+            <= {tag.value for tag in item.get_xdata("DATUMGUARD") if tag.code == 1000}
+        )
+        return entity
+
+    line = find('LINE[layer=="A-WALL-CENTER"]', "wall_centerline")
+    outline = find('LWPOLYLINE[layer=="A-WALL"]', "wall")
+    assert outline.closed
+    return line, [(float(x), float(y)) for x, y in outline.get_points("xy")]
+
+
 def main() -> None:
     source = Path("fixtures/examples/architecture_open_300mm.json")
     data = json.loads(source.read_text(encoding="utf-8"))
@@ -20,7 +39,7 @@ def main() -> None:
     bad = run_architecture_design(plan, auto_repair=False)
     assert not bad.bundle_base64
     assert "DG_ARCH_EXTERIOR_OPEN" in {v.code for v in bad.violations}
-    print("300 mm gap: export blocked")
+    print("North wall: 300 mm gap, export blocked")
 
     # Make a new input revision explicitly. Do not move a locked wall automatically.
     north = next(w for w in data["walls"] if w["id"] == "wall-north")
@@ -36,14 +55,21 @@ def main() -> None:
     assert check.status.value == "passed" and check.summary["gross_area_m2"] == 96
     print("Closed plan: 96 m², exported DXF hash matches")
 
-    # Change the DXF without touching the reviewed input or its metadata.
-    doc = ezdxf.read(StringIO(raw.decode("utf-8")))
-    center = next(e for e in doc.modelspace() if e.dxf.layer == "A-WALL-CENTER")
+    # Both trials start from the same DXF. Only the second moves the south wall LINE.
     for offset in (0, 300):
-        center.translate(0, offset, 0)
+        doc = ezdxf.read(StringIO(raw.decode("utf-8")))
+        center, footprint = south_wall(doc)
+        if offset:
+            center.translate(0, offset, 0)
         stream = StringIO()
         doc.write(stream)
-        checked = verify_architecture_only(closed, stream.getvalue().encode("utf-8"))
+        saved = stream.getvalue()
+        line, outline = south_wall(ezdxf.read(StringIO(saved)))
+        assert outline == footprint
+        assert line.dxf.start == (0, offset, 0) and line.dxf.end == (12000, offset, 0)
+        print(f"wall-south LINE (mm): {line.dxf.start} -> {line.dxf.end}")
+        print("Unchanged A-WALL LWPOLYLINE (mm):", outline)
+        checked = verify_architecture_only(closed, saved.encode("utf-8"))
         codes = sorted({v.code for v in checked.violations})
         if offset == 0:
             assert checked.status.value == "passed" and not codes
