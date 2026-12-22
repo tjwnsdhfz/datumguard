@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apiErrorMessage, apiGet, apiPostJson, waitForBackendReadiness } from "../lib/api-client.ts";
+import { apiErrorMessage, apiGet, apiPostForm, apiPostJson, waitForBackendReadiness } from "../lib/api-client.ts";
 
 test("deadline covers a response body that stalls after HTTP headers", async () => {
   const previous = globalThis.fetch;
@@ -75,4 +75,35 @@ test("readiness stops polling an explicitly disabled capability", async () => {
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }
+});
+
+test("busy JSON and upload requests report the queue delay without replaying", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { code: "DG_SERVER_BUSY" } }, {
+      status: 503,
+      headers: { "Retry-After": "7" },
+    })
+  );
+  for (const send of [
+    () => apiPostJson("/api/v1/designs/run", {}),
+    () => apiPostForm("/api/v1/artifacts/audit", new FormData()),
+  ]) {
+    await assert.rejects(send(), error => {
+      const message = apiErrorMessage(error, "failed");
+      assert.match(message, /다른 CAD 작업.*7초 후 수동으로 다시 시도/);
+      assert.doesNotMatch(message, /비활성화|준비되지/);
+      return true;
+    });
+  }
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("an unclassified 503 keeps the generic readiness guidance", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
+  await assert.rejects(apiGet("/api/v1/ready"), error => {
+    const message = apiErrorMessage(error, "failed");
+    assert.match(message, /준비되지.*잠시 후 수동으로 다시 시도/);
+    assert.doesNotMatch(message, /다른 CAD 작업|비활성화/);
+    return true;
+  });
 });

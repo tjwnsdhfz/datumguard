@@ -255,7 +255,7 @@ def test_chunked_body_is_limited_without_content_length(
     assert response.headers["x-request-id"]
 
 
-def test_readiness_reports_saturated_heavy_gate(
+def test_readiness_accepts_waiters_when_worker_is_occupied(
     configure_operations: Callable[..., None],
 ) -> None:
     configure_operations(DATUMGUARD_HEAVY_CONCURRENCY="1")
@@ -263,9 +263,13 @@ def test_readiness_reports_saturated_heavy_gate(
     assert lease is not None
     try:
         response = client.get("/api/v1/ready")
-        assert response.status_code == 503
-        assert response.json()["status"] == "not_ready"
-        assert response.json()["queue"]["active"] == 1
+        assert response.status_code == 200
+        assert response.json()["status"] == "ready"
+        queue = response.json()["queue"]
+        assert queue["active"] == 1
+        assert queue["available"] == queue["max_waiters"]
+        assert queue["immediate"] is False
+        assert response.headers["cache-control"] == "no-store"
     finally:
         lease.release()
 
@@ -327,3 +331,108 @@ def test_unhandled_exception_uses_generic_500_without_exception_details(
     assert response.headers["x-request-id"] == "request-error-0001"
     assert response.json()["error"]["code"] == "DG_INTERNAL_ERROR"
     assert "private/path" not in response.text
+
+
+def test_queue_backpressure_and_recovery(configure_operations: Callable[..., None]) -> None:
+    import httpx
+
+    configure_operations(
+        DATUMGUARD_HEAVY_CONCURRENCY="1",
+        DATUMGUARD_HEAVY_MAX_WAITERS="1",
+        DATUMGUARD_HEAVY_WAIT_TIMEOUT_SECONDS="0.1",
+    )
+
+    async def exercise() -> None:
+        gate = OPERATIONS.gate
+        holder = await gate.acquire()
+        assert holder is not None
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as api:
+            path = "/api/v1/architecture/designs/run"
+            waiting = asyncio.create_task(api.post(path, json={}))
+            await asyncio.sleep(0)
+            assert gate.snapshot().waiting == 1
+            ready = await api.get("/api/v1/ready")
+            assert ready.status_code == 503
+            assert ready.json()["status"] == "not_ready"
+            assert ready.json()["queue"]["available"] == 0
+            assert ready.headers["retry-after"] == "2"
+            assert (await api.get("/api/v1/health")).status_code == 200
+            assert (await api.get(path)).status_code == 405
+            full = await api.post(path, json={})
+            assert full.status_code == 503
+            assert full.json()["error"]["details"]["reason"] == "queue_full"
+            timeout = await waiting
+            assert timeout.status_code == 503
+            assert timeout.json()["error"]["details"]["reason"] == "wait_timeout"
+            for response in (full, timeout):
+                assert response.json()["error"]["code"] == "DG_SERVER_BUSY"
+                assert response.headers["retry-after"] == "2"
+            assert gate.snapshot().waiting == 0
+            assert (await api.get("/api/v1/ready")).status_code == 200
+            holder.release()
+            assert (await api.get("/api/v1/ready")).json()["queue"]["immediate"] is True
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("cancel_after_release", [False, True])
+def test_cancelled_waiter_returns_capacity(cancel_after_release: bool) -> None:
+    from datumguard.operations import HeavyOperationGate
+
+    async def exercise() -> None:
+        gate = HeavyOperationGate(limit=1, max_waiters=1, wait_timeout_seconds=1)
+        holder = await gate.acquire()
+        assert holder
+        waiter = asyncio.create_task(gate.acquire())
+        await asyncio.sleep(0)
+        assert not gate.snapshot().ready
+        if cancel_after_release:
+            holder.release()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        assert gate.snapshot().waiting == 0
+        if not cancel_after_release:
+            holder.release()
+        assert gate.snapshot().available == 2
+        again = await gate.acquire()
+        assert again is not None
+        again.release()
+        assert gate.snapshot().active == 0
+
+    asyncio.run(exercise())
+
+
+def test_heavy_burst_reserves_only_bounded_slots_and_preserves_order() -> None:
+    from datumguard.operations import HeavyOperationGate
+
+    async def exercise() -> None:
+        gate = HeavyOperationGate(limit=1, max_waiters=4, wait_timeout_seconds=3)
+        release = asyncio.Event()
+        order: list[int] = []
+
+        async def run(index: int) -> bool:
+            lease = await gate.acquire()
+            if lease is None:
+                return False
+            try:
+                order.append(index)
+                assert gate.snapshot().active == 1
+                await release.wait()
+            finally:
+                lease.release()
+            return True
+
+        jobs = [asyncio.create_task(run(i)) for i in range(12)]
+        await asyncio.sleep(0)
+        assert gate.snapshot().active == 1
+        assert gate.snapshot().waiting == 4
+        assert all(t.done() and not t.result() for t in jobs[5:])
+        release.set()
+        assert sum(await asyncio.gather(*jobs)) == 5
+        assert order == list(range(5))
+        assert gate.snapshot().available == 5
+
+    asyncio.run(exercise())

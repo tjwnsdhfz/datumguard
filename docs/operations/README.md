@@ -26,6 +26,23 @@ gh api 'repos/tjwnsdhfz/datumguard/deployments?sha=<release_sha>'
 gh run list --repo tjwnsdhfz/datumguard --workflow deployment-smoke.yml --limit 5
 ```
 
+### 무료 서버에서 동시에 요청할 때
+
+Render Free는 무거운 CAD 작업 1건을 실행하고 최대 4건을 순서대로 대기시킨다.
+대기 제한은 기본 25초이며 환경 변수 `DATUMGUARD_HEAVY_WAIT_TIMEOUT_SECONDS`로 조정한다.
+이 제한은 실행 중인 작업의 시간 제한과 별개다. 대기열은 프로세스 메모리에만 존재한다.
+
+- `/ready`는 새 작업을 받아들일 여유가 있으면 200을 반환한다. `queue.available`은
+  즉시 실행 및 대기 가능한 자리의 합이고, `queue.immediate`는 즉시 실행 가능 여부다.
+  실제 제출 시 자리가 보장되지는 않는다. 대기열까지 차면 503을 반환한다.
+- `DG_SERVER_BUSY`는 대기열 포화(`queue_full`) 또는 대기 시간 초과(`wait_timeout`)다.
+  두 경우 모두 작업을 실행하지 않는다. `Retry-After`를 확인한 뒤 사용자가 다시 제출한다.
+  업로드와 생성 요청은 자동 재전송하지 않는다.
+- `DG_CAPABILITY_DISABLED`는 현재 배포에서 사용할 수 없는 기능이다.
+  429는 별도의 요청 한도다. 두 정책 모두 대기열에 넣기 전에 적용한다.
+- `/live`와 `/health`는 CAD 대기열을 거치지 않는다. Render의 유휴 종료 후
+  첫 요청은 서버가 다시 시작될 때까지 지연될 수 있다.
+
 Web-only 장애이고 API contract가 유지되면 Vercel만 v0.3.0 deployment로 복구할 수 있다.
 Wrong PASS, unverified export 또는 API contract 불일치이면 Render를 먼저 복구하고 필요하면 web을 같은
 v0.3.0 tag로 맞춘다. 아래 표는 현재 v0.4.0과 독립적으로 복구 가능한 v0.3.0 기준점이다.

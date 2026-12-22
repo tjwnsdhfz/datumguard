@@ -233,8 +233,13 @@ class GateSnapshot:
     wait_timeout_seconds: float
 
     @property
+    def available(self) -> int:
+        """Admission slots, including bounded waiting space."""
+        return self.limit + self.max_waiters - self.active - self.waiting
+
+    @property
     def ready(self) -> bool:
-        return self.active < self.limit and self.waiting < self.max_waiters
+        return self.available > 0
 
 
 class GateLease:
@@ -255,29 +260,31 @@ class HeavyOperationGate:
         self.limit = limit
         self.max_waiters = max_waiters
         self.wait_timeout_seconds = wait_timeout_seconds
-        self._semaphore = asyncio.Semaphore(limit)
+        self._semaphore = asyncio.BoundedSemaphore(limit)
         self._active = 0
         self._waiting = 0
         self._state_lock = threading.Lock()
 
     async def acquire(self) -> GateLease | None:
+        """Return None if full. Raise TimeoutError if an admitted waiter expires."""
         with self._state_lock:
-            if self._active >= self.limit and self._waiting >= self.max_waiters:
+            # Count reserved slots too, including a waiter waking up after release.
+            if self._active + self._waiting >= self.limit + self.max_waiters:
                 return None
             self._waiting += 1
         started = time.monotonic()
+        acquired = False
         try:
-            await asyncio.wait_for(
-                self._semaphore.acquire(),
-                timeout=self.wait_timeout_seconds,
-            )
-        except TimeoutError:
+            # Acquire on the current task. Uncontended calls do not yield to a
+            # burst of other requests before accounting for the active slot.
+            async with asyncio.timeout(self.wait_timeout_seconds):
+                acquired = await self._semaphore.acquire()
+        finally:
+            # Cancellation must propagate without leaking a queue reservation.
             with self._state_lock:
                 self._waiting -= 1
-            return None
-        with self._state_lock:
-            self._waiting -= 1
-            self._active += 1
+                if acquired:
+                    self._active += 1
         return GateLease(self, (time.monotonic() - started) * 1000)
 
     def release(self) -> None:
@@ -474,7 +481,7 @@ class OperationalControls:
             max_waiters=_env_int("DATUMGUARD_HEAVY_MAX_WAITERS", 8, minimum=1, maximum=1000),
             wait_timeout_seconds=_env_float(
                 "DATUMGUARD_HEAVY_WAIT_TIMEOUT_SECONDS",
-                2.0,
+                25.0,
                 minimum=0.05,
                 maximum=120.0,
             ),
@@ -660,7 +667,7 @@ class OperationalMiddleware:
         started = time.monotonic()
         raw_cf_ray = headers.get("cf-ray")
         cf_ray = raw_cf_ray if raw_cf_ray and _CF_RAY_PATTERN.fullmatch(raw_cf_ray) else None
-        heavy = path in HEAVY_PATHS
+        heavy = path in HEAVY_PATHS and scope.get("method") == "POST"
         wait_ms = 0.0
         lease: GateLease | None = None
         status_code = 500
@@ -777,8 +784,15 @@ class OperationalMiddleware:
                 return
 
             if heavy:
-                lease = await self.controls.gate.acquire()
+                gate = self.controls.gate
+                queued_at = time.monotonic()
+                timed_out = False
+                try:
+                    lease = await gate.acquire()
+                except TimeoutError:
+                    timed_out = True
                 if lease is None:
+                    wait_ms = (time.monotonic() - queued_at) * 1000
                     status_code = 503
                     await self._respond(
                         scope,
@@ -787,9 +801,16 @@ class OperationalMiddleware:
                         status_code=503,
                         request_id=request_id,
                         code="DG_SERVER_BUSY",
-                        message="CAD 처리 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.",
-                        details={"retryable": True},
-                        retry_after=max(1, math.ceil(self.controls.gate.wait_timeout_seconds)),
+                        message=(
+                            "CAD 처리 대기 시간이 초과되었습니다."
+                            if timed_out
+                            else "CAD 처리 대기열이 가득 찼습니다."
+                        ),
+                        details={
+                            "retryable": True,
+                            "reason": "wait_timeout" if timed_out else "queue_full",
+                        },
+                        retry_after=2,
                     )
                     return
                 wait_ms = lease.wait_ms

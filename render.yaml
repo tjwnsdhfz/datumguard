@@ -32,6 +32,8 @@ services:
         value: '1'
       - key: DATUMGUARD_HEAVY_MAX_WAITERS
         value: '4'
+      - key: DATUMGUARD_HEAVY_WAIT_TIMEOUT_SECONDS
+        value: '25'
       - key: DATUMGUARD_MAX_BODY_BYTES
         value: '50331648'
       - key: DATUMGUARD_MAX_ARTIFACT_BYTES

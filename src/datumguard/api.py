@@ -251,10 +251,12 @@ async def readiness() -> JSONResponse:
                 "active": gate.active,
                 "waiting": gate.waiting,
                 "max_waiters": gate.max_waiters,
+                "available": gate.available,
+                "immediate": gate.active < gate.limit and gate.waiting == 0,
                 "wait_timeout_seconds": gate.wait_timeout_seconds,
             },
         },
-        headers={} if ready else {"Retry-After": "2"},
+        headers={"Cache-Control": "no-store", **({} if ready else {"Retry-After": "2"})},
     )
 
 
