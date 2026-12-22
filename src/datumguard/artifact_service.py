@@ -53,6 +53,7 @@ def _configured_artifact_limit() -> int:
 
 
 MAX_ARTIFACT_BYTES = _configured_artifact_limit()
+MAX_PAIRED_DXF_BYTES = 1024 * 1024
 MAX_PREVIEW_TRIANGLES = 3500
 MAX_ISSUES = 100
 DXF_SUPPORT_MATRIX_VERSION = "2026-07-13.1"
@@ -1328,15 +1329,41 @@ def _metric_deltas(
     return deltas
 
 
-def _isolated_dxf_fingerprints(
-    data: bytes,
+def _comparison_inputs(before: bytes, after: bytes, *, include_objects: bool) -> dict[str, Any]:
+    # Amortize worker startup for small pairs only. Large revisions retain
+    # independent process memory and output budgets for each fingerprint.
+    if max(len(before), len(after)) <= MAX_PAIRED_DXF_BYTES:
+        return run_parser_worker(
+            {
+                "operation": "dxf_pair",
+                "content_base64": base64.b64encode(before).decode("ascii"),
+                "after_base64": base64.b64encode(after).decode("ascii"),
+                "include_objects": include_objects,
+            }
+        )
+    result = {
+        key: run_parser_worker(
+            {
+                "operation": "dxf_fingerprints",
+                "content_base64": base64.b64encode(data).decode("ascii"),
+            }
+        )
+        for key, data in (("before", before), ("after", after))
+    }
+    if include_objects:
+        result["object_changes"] = run_parser_worker(
+            {
+                "operation": "dxf_objects",
+                "content_base64": base64.b64encode(before).decode("ascii"),
+                "after_base64": base64.b64encode(after).decode("ascii"),
+            }
+        )
+    return result
+
+
+def _unpack_fingerprints(
+    result: dict[str, Any],
 ) -> tuple[Counter[str], dict[str, str], DxfCompleteness, Fingerprints]:
-    result = run_parser_worker(
-        {
-            "operation": "dxf_fingerprints",
-            "content_base64": base64.b64encode(data).decode("ascii"),
-        }
-    )
     fingerprints = Counter(
         {str(key): int(value) for key, value in dict(result["fingerprints"]).items()}
     )
@@ -1408,24 +1435,25 @@ def _compare_artifacts_uncached(
                     row["delta"] = None
                     row["unit"] = None
         try:
+            before_limited, after_limited = (
+                any(i.code == "DG_DXF_OBJECT_REVIEW_REQUIRED" for i in audit.issues)
+                for audit in (baseline, candidate)
+            )
+            inputs = _comparison_inputs(
+                baseline_data, candidate_data, include_objects=before_limited or after_limited
+            )
             (
                 baseline_fingerprints,
                 baseline_handles,
                 baseline_completeness,
                 before_observations,
-            ) = _isolated_dxf_fingerprints(baseline_data)
+            ) = _unpack_fingerprints(inputs["before"])
             (
                 candidate_fingerprints,
                 candidate_handles,
                 candidate_completeness,
                 after_observations,
-            ) = _isolated_dxf_fingerprints(candidate_data)
-            # Keep the pair of object sweeps inside a limited parser process.
-            # No raw object data or file locations are returned from the worker.
-            before_limited, after_limited = (
-                any(i.code == "DG_DXF_OBJECT_REVIEW_REQUIRED" for i in audit.issues)
-                for audit in (baseline, candidate)
-            )
+            ) = _unpack_fingerprints(inputs["after"])
             if before_limited or after_limited:
                 if before_limited:
                     baseline_completeness = baseline_completeness.model_copy(
@@ -1435,13 +1463,7 @@ def _compare_artifacts_uncached(
                     candidate_completeness = candidate_completeness.model_copy(
                         update={"comparison_complete": False}
                     )
-                comparison["object_changes"] = run_parser_worker(
-                    {
-                        "operation": "dxf_objects",
-                        "content_base64": base64.b64encode(baseline_data).decode("ascii"),
-                        "after_base64": base64.b64encode(candidate_data).decode("ascii"),
-                    }
-                )
+                comparison["object_changes"] = inputs["object_changes"]
             comparison_complete = (
                 not units_need_confirmation
                 and baseline.status != "failed_verification"
@@ -1606,6 +1628,17 @@ def compare_artifacts(
     )
 
 
+def _fingerprint_payload(data: bytes) -> dict[str, Any]:
+    observations: Fingerprints = {}
+    fingerprints, handles, completeness = _dxf_fingerprints(data, observations=observations)
+    return {
+        "observations": observations,
+        "fingerprints": dict(fingerprints),
+        "handles": handles,
+        "completeness": completeness.model_dump(mode="json"),
+    }
+
+
 def parser_worker_main() -> None:
     payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if not isinstance(payload, dict):
@@ -1626,20 +1659,23 @@ def parser_worker_main() -> None:
         filename = _safe_filename(str(payload.get("filename", "artifact.ifc")))
         artifact_hash = str(payload.get("artifact_hash") or _sha256(content))
         result = _audit_ifc(filename, content, artifact_hash).model_dump(mode="json")
-    elif operation == "dxf_objects":
+    elif operation in {"dxf_objects", "dxf_pair"}:
         candidate = base64.b64decode(str(payload.get("after_base64", "")), validate=True)
         if len(candidate) > MAX_ARTIFACT_BYTES:
             raise ValueError("parser worker candidate exceeds the artifact limit")
-        result = compare_objects(content, candidate)
+        if operation == "dxf_pair":
+            if max(len(content), len(candidate)) > MAX_PAIRED_DXF_BYTES:
+                raise ValueError("DXF pair exceeds the small-file limit")
+            result = {
+                "before": _fingerprint_payload(content),
+                "after": _fingerprint_payload(candidate),
+            }
+            if payload.get("include_objects"):
+                result["object_changes"] = compare_objects(content, candidate)
+        else:
+            result = compare_objects(content, candidate)
     elif operation == "dxf_fingerprints":
-        observations: Fingerprints = {}
-        fingerprints, handles, completeness = _dxf_fingerprints(content, observations=observations)
-        result = {
-            "observations": observations,
-            "fingerprints": dict(fingerprints),
-            "handles": handles,
-            "completeness": completeness.model_dump(mode="json"),
-        }
+        result = _fingerprint_payload(content)
     elif operation == "ifc_index":
         _model, index = _ifc_index(content)
         result = {"index": index}

@@ -190,13 +190,16 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
     return `${error.message} 서버 작업이 계속 중일 수 있어 자동 재실행하지 않았습니다. 상태를 확인한 뒤 수동으로 다시 시도하세요.`;
   }
   if (isUnavailableCapability(error)) {
-    return "이 배포에서는 요청한 CAD 기능이 비활성화되어 있습니다. 로컬 실행 또는 용량이 검증된 backend를 사용하세요.";
+    return "이 서버에서는 요청한 CAD 기능이 비활성화되어 있습니다. 로컬 실행 환경이나 해당 기능을 지원하는 서버를 사용하세요.";
   }
   const wait = error.retryAfterMs
     ? ` 약 ${Math.max(1, Math.ceil(error.retryAfterMs / 1000))}초 후`
     : " 잠시 후";
   if (error.status === 429) {
     return `요청이 많아 제한되었습니다.${wait} 수동으로 다시 시도하세요.`;
+  }
+  if (error.status === 503 && error.code === "DG_SERVER_BUSY") {
+    return `다른 CAD 작업이 진행 중이라 요청을 처리하지 못했습니다.${wait} 수동으로 다시 시도하세요.`;
   }
   if (error.status === 503) {
     return `검증 엔진이 아직 준비되지 않았습니다.${wait} 수동으로 다시 시도하세요.`;
