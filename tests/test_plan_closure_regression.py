@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +87,9 @@ def test_ambiguous_endpoints_and_stricter_constraints_fail_closed() -> None:
     blocked = run_architecture_design(ArchitecturalPlanContract.model_validate(data))
     assert any(v.code == "DG_ARCH_EXTERIOR_OPEN" for v in blocked.violations)
     assert not blocked.bundle_base64
+    issue = next(v for v in blocked.violations if v.code == "DG_ARCH_EXTERIOR_OPEN")
+    assert issue.details["loose_end_count"] > 2
+    assert "gap_mm" not in issue.details
 
 
 def test_reopened_centerlines_override_the_contract_for_closure() -> None:
@@ -97,6 +101,12 @@ def test_reopened_centerlines_override_the_contract_for_closure() -> None:
     assert checked.status == RunStatus.FAILED
     assert any(v.code == "DG_ARCH_EXTERIOR_OPEN" for v in checked.violations)
     assert checked.summary["gross_area_m2"] is None
+    issue = next(v for v in checked.violations if v.code == "DG_ARCH_EXTERIOR_OPEN")
+    assert issue.details["gap_mm"] == 300
+    assert issue.details["gap_wall_ids"] == ["wall-north", "wall-west"]
+    assert issue.details["endpoints_mm"] == [[300, 8000], [0, 8000]]
+    assert issue.details["tolerance_mm"] == 1
+    assert "300 mm" in issue.message
 
 
 def test_overlapping_checks_do_not_duplicate_the_same_gap() -> None:
@@ -148,3 +158,39 @@ def test_scoped_connectivity_cannot_detour_through_other_walls() -> None:
     assert [(v.code, v.constraint_id) for v in blocked.violations] == [
         ("DG_ARCH_WALL_DISCONNECTED", "north-west")
     ]
+
+
+@pytest.mark.parametrize("angle", [0, 30, 45, 60, 90])
+@pytest.mark.parametrize(
+    ("gap", "tolerance", "accepted"),
+    [(1.0, 1.0, True), (1.000001, 1.0, False), (0.000001, 0.0, False)],
+)
+def test_rotated_wall_gap_after_dxf_round_trip(
+    angle: int, gap: float, tolerance: float, accepted: bool
+) -> None:
+    data = _plan(gap)
+    data["walls"].pop()
+    data["room_seeds"] = []
+    data["dimensions"] = []
+    data["constraints"] = data["constraints"][:2]
+    for constraint in data["constraints"]:
+        constraint["entity_ids"] = ["wall-north", "wall-west"]
+        constraint["parameters"]["tolerance"] = tolerance
+    data["constraints"][0]["entity_ids"] = []
+    c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    for wall in data["walls"]:
+        for key in ("start", "end"):
+            x, y = wall[key]
+            wall[key] = [x * c - y * s, x * s + y * c]
+
+    result = run_architecture_design(ArchitecturalPlanContract.model_validate(data))
+    if accepted:
+        assert result.status == RunStatus.PASSED
+        assert result.summary["closure_gaps_mm"] == pytest.approx([gap], abs=1e-9)
+        assert result.summary["gross_area_m2"] == 96
+    else:
+        assert not result.bundle_base64
+        codes = {v.code for v in result.violations}
+        assert {"DG_ARCH_EXTERIOR_OPEN", "DG_ARCH_WALL_DISCONNECTED"} <= codes
+        issue = next(v for v in result.violations if v.code == "DG_ARCH_EXTERIOR_OPEN")
+        assert issue.details["gap_mm"] == pytest.approx(gap, abs=1e-9)
