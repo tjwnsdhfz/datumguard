@@ -781,6 +781,9 @@ def main() -> None:
         "datumguard.api:app",
         host=os.getenv("HOST", "0.0.0.0"),
         port=int(os.getenv("PORT", "8000")),
+        # Admission and request quotas are process-local. Keep the packaged
+        # service single-process even if the platform sets WEB_CONCURRENCY.
+        workers=1,
         reload=False,
         proxy_headers=True,
     )
