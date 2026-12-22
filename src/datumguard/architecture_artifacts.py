@@ -13,9 +13,6 @@ from ezdxf.document import Drawing
 from ezdxf.entities.dxfentity import DXFEntity
 from ezdxf.filemanagement import new
 from ezdxf.lldxf.const import DXFError
-from reportlab.lib.pagesizes import A3, landscape
-from reportlab.lib.units import mm
-from reportlab.pdfgen import canvas
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -27,6 +24,7 @@ from .architecture_core import (
 )
 from .architecture_models import ArchitecturalPlanContract, CircularColumn
 from .core import compute_artifact_hash
+from .vector_pdf import A3_LANDSCAPE, Sheet, mm
 
 ARCHITECTURE_DXF_LAYERS = (
     "A-GRID",
@@ -339,15 +337,12 @@ def render_architecture_pdf(
     contract_hash: str,
     artifact_hash: str,
 ) -> bytes:
-    output = io.BytesIO()
-    page_width, page_height = landscape(A3)
-    pdf = canvas.Canvas(output, pagesize=(page_width, page_height), invariant=1)
-    pdf.setTitle(f"DatumGuard Architecture - {contract.metadata.project_name}")
-    pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(15 * mm, page_height - 15 * mm, contract.metadata.project_name[:70])
-    pdf.setFont("Helvetica-Bold", 18)
-    pdf.setFillColorRGB(0.75, 0.08, 0.06)
-    pdf.drawRightString(page_width - 15 * mm, page_height - 15 * mm, "DO NOT SCALE")
+    page_width, page_height = A3_LANDSCAPE
+    pdf = Sheet(A3_LANDSCAPE, f"DatumGuard Architecture - {contract.metadata.project_name}")
+    pdf.font("Helvetica-Bold", 16)
+    pdf.text(15 * mm, page_height - 15 * mm, contract.metadata.project_name[:70])
+    pdf.stream.set_color_rgb(0.75, 0.08, 0.06)
+    pdf.scale_warning(page_width - 15 * mm, page_height - 15 * mm, 18)
 
     shapes = architecture_geometry_map(contract)
     min_x, min_y, max_x, max_y = unary_union(list(shapes.values())).bounds
@@ -363,35 +358,32 @@ def render_architecture_pdf(
 
     for wall in contract.walls:
         points = _polygon_points(wall_geometry(wall))
-        path = pdf.beginPath()
         first = xy(points[0])
-        path.moveTo(*first)
+        pdf.stream.move_to(*first)
         for point in points[1:]:
-            path.lineTo(*xy(point))
-        path.close()
-        pdf.setFillColorRGB(0.10, 0.24, 0.20)
-        pdf.drawPath(path, fill=1, stroke=0)
+            pdf.stream.line_to(*xy(point))
+        pdf.stream.close()
+        pdf.stream.set_color_rgb(0.10, 0.24, 0.20)
+        pdf.stream.fill(even_odd=True)
     for opening in contract.openings:
         wall = next(wall for wall in contract.walls if wall.id == opening.wall_id)
         points = _polygon_points(opening_geometry(opening, wall))
-        path = pdf.beginPath()
-        path.moveTo(*xy(points[0]))
+        pdf.stream.move_to(*xy(points[0]))
         for point in points[1:]:
-            path.lineTo(*xy(point))
-        path.close()
-        pdf.setFillColorRGB(1, 1, 1)
-        pdf.setStrokeColorRGB(0.75, 0.18, 0.12)
-        pdf.drawPath(path, fill=1, stroke=1)
-    pdf.setFillColorRGB(0.1, 0.1, 0.1)
-    pdf.setFont("Helvetica", 7)
-    pdf.drawString(
+            pdf.stream.line_to(*xy(point))
+        pdf.stream.close()
+        pdf.stream.set_color_rgb(1, 1, 1)
+        pdf.stream.set_color_rgb(0.75, 0.18, 0.12, stroke=True)
+        pdf.stream.fill_and_stroke(even_odd=True)
+    pdf.stream.set_color_rgb(0.1, 0.1, 0.1)
+    pdf.font("Helvetica", 7)
+    pdf.text(
         15 * mm,
         17 * mm,
         f"Revision {contract.metadata.revision} | Units mm | DXF authority",
     )
-    pdf.drawString(15 * mm, 12 * mm, f"Contract {contract_hash} | Artifact {artifact_hash}")
-    pdf.save()
-    return output.getvalue()
+    pdf.text(15 * mm, 12 * mm, f"Contract {contract_hash} | Artifact {artifact_hash}")
+    return pdf.render()
 
 
 def build_verified_architecture_bundle(

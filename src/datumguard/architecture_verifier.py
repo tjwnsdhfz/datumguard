@@ -776,10 +776,15 @@ def _column_shape_checks(
     return checks
 
 
-def _closure_links(lines: list[LineString], tolerance: float) -> list[LineString] | None:
-    """Bridge only mutually unambiguous loose ends, without moving DXF vertices."""
-    if tolerance <= 0:
-        return []
+def _within_wall_tolerance(distance: float, tolerance: float) -> bool:
+    # Rotation and DXF round trips can add a few trillionths of a millimetre.
+    # Bound the allowance for tiny tolerances and keep exact closure exact.
+    return distance <= tolerance or (
+        tolerance > 0 and distance - tolerance <= min(1e-9, tolerance * 1e-9)
+    )
+
+
+def _loose_ends(lines: list[LineString]) -> list[tuple[int, Point]]:
     # A T junction is already connected, even without a matching endpoint.
     index = STRtree(lines)
     ends: list[tuple[int, Point]] = []
@@ -788,13 +793,22 @@ def _closure_links(lines: list[LineString], tolerance: float) -> list[LineString
             point = Point(coord)
             if len(index.query(point, predicate="intersects")) == 1:
                 ends.append((i, point))
+    return ends
+
+
+def _closure_links(
+    lines: list[LineString], tolerance: float, ends: list[tuple[int, Point]]
+) -> list[LineString] | None:
+    """Bridge only mutually unambiguous loose ends, without moving DXF vertices."""
+    if tolerance <= 0:
+        return []
     network = unary_union(lines)
     links: list[LineString] = []
     for i, (owner, point) in enumerate(ends):
         candidates = [
             j
             for j, (other, target) in enumerate(ends)
-            if owner != other and point.distance(target) <= tolerance
+            if owner != other and _within_wall_tolerance(point.distance(target), tolerance)
         ]
         if len(candidates) != 1:
             return None
@@ -830,8 +844,25 @@ def _wall_regions(
         ids = sorted(set(constraint.entity_ids) if constraint.entity_ids else exterior_ids)
         selected = [exterior[key] for key in ids if key in exterior]
         tolerance = float(constraint.parameters.get("tolerance", 0.0))
+        details: dict[str, Any] = {"tolerance_mm": tolerance}
+        message = "지정한 외벽 중심선 전체가 닫힌 경계를 이루지 않습니다."
         if selected and len(selected) == len(ids):
-            bridges = _closure_links(selected, tolerance)
+            ends = _loose_ends(selected)
+            bridges = _closure_links(selected, tolerance, ends)
+            details["loose_end_count"] = len(ends)
+            if len(ends) == 2:
+                (a, first), (b, second) = ends
+                gap = first.distance(second)
+                if a != b and not _within_wall_tolerance(gap, tolerance):
+                    details.update(
+                        gap_mm=gap,
+                        gap_wall_ids=[ids[a], ids[b]],
+                        endpoints_mm=[[first.x, first.y], [second.x, second.y]],
+                    )
+                    message = (
+                        f"{ids[a]} 및 {ids[b]} 외벽의 열린 끝점 사이 거리가 "
+                        f"{gap:.12g} mm로 허용값 {tolerance:.12g} mm를 초과합니다."
+                    )
             if bridges is not None:
                 # A single enclosed face is insufficient. Every selected segment
                 # must bound a face after splitting intersections and T junctions.
@@ -844,10 +875,10 @@ def _wall_regions(
         violations.append(
             Violation(
                 code="DG_ARCH_EXTERIOR_OPEN",
-                message="지정한 외벽 중심선 전체가 닫힌 경계를 이루지 않습니다.",
+                message=message,
                 entity_ids=ids,
                 constraint_id=constraint.id,
-                details={"tolerance_mm": tolerance},
+                details=details,
             )
         )
 
@@ -1001,7 +1032,9 @@ def _constraint_violations(
                 connected = {
                     other
                     for other in remaining
-                    if wall_lines[current].distance(wall_lines[other]) <= tolerance
+                    if _within_wall_tolerance(
+                        wall_lines[current].distance(wall_lines[other]), tolerance
+                    )
                 }
                 remaining -= connected
                 stack.extend(connected)

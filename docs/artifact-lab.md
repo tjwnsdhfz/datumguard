@@ -9,7 +9,7 @@ FreeCAD, Revit 등 외부 CAD에서 만든 기존 `DXF`, `STEP`/`STP`, `IFC` 파
 | Format | 독립 reader | 측정·감사 항목 | Revision compare |
 |---|---|---|---|
 | DXF | ASCII `recover.read` · 바이너리 `readfile` + 감사 | version, `$INSUNITS`, layer/entity, extents, XDATA, support matrix, block budget, SVG | 완전성 gate가 열린 entity의 geometry fingerprint와 handle 변화 |
-| STEP | isolated CadQuery/OpenCascade worker | schema, unit, shape validity, solid/face/edge, volume, area, bbox, cylinder, tessellation | kernel metric delta |
+| STEP | isolated OCP/OpenCascade worker | schema, unit, shape validity, solid/face/edge, volume, area, bbox, cylinder, tessellation | kernel metric delta |
 | IFC | IfcOpenShell | schema, SI unit, product/type/spatial count, duplicate `GlobalId`, orphan product | `GlobalId` 추가·삭제·속성 변화 |
 
 모든 결과는 원본 SHA-256 `artifact_hash`, 파일 크기, format, metrics, issues, evidence를 반환한다.
@@ -87,3 +87,16 @@ Playwright는 실제 FastAPI와 함께 다음을 실행한다.
 - endpoint가 달라진 두 measured DXF → `comparison_complete=true`와 added/removed geometry 결과
 - INSERT/XREF/WIPEOUT/deep/cyclic block → equality claim 차단과 `needs_confirmation` 또는 구조 오류
 - request error와 loading 상태, 44px 이상 file/action control
+
+
+### 벡터 미리보기와 출력 범위
+
+DXF 미리보기는 ezdxf의 모형 공간 도형과 글꼴 윤곽을 SVG 경로로 변환한다.
+외부 이미지나 참조 파일을 읽지 않는다. 패턴 해치는 경계로 표시하고, 선종류와
+선 굵기, 글꼴 대체, 블록 잘라내기는 원본 CAD 화면과 다를 수 있다.
+미리보기는 길이 판정에 사용하지 않는다. 복잡도나 출력 크기 제한을 초과해도
+구조 검사 결과는 유지한다.
+
+PDF 시트는 pydyf로 직접 그린 벡터 도형과 표준 Helvetica 글꼴을 사용한다.
+STEP은 별도 프로세스에서 OCP로 직렬화하고 다시 열어 측정한다.
+이 세 경로에 래스터 이미지 디코더가 필요하지 않다.
