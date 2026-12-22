@@ -19,7 +19,7 @@ DatumGuard는 하나의 범용 CAD 에이전트가 아니라, 설계 분야별 �
 4. 모든 required check가 통과한 경우에만 공식 ZIP bundle을 만든다.
 5. Web과 MCP는 같은 분야별 application service를 호출한다.
 
-Writer의 Shapely/CadQuery geometry나 사용자 입력값을 실제 artifact 측정값으로 재사용하지 않는다. DXF는 `independent_serialized_dxf_remeasurement`, STEP은 `independent_step_reimport`를 summary source로 사용한다.
+Writer의 Shapely/OpenCascade geometry나 사용자 입력값을 실제 artifact 측정값으로 재사용하지 않는다. DXF는 `independent_serialized_dxf_remeasurement`, STEP은 `independent_step_reimport`를 summary source로 사용한다.
 
 Artifact Lab은 이 approval pipeline과 구분된다. Contract 없는 외부 파일을 원본 hash로 잠그고 구조 evidence를 제공하지만 `approval_eligible`은 항상 false다.
 

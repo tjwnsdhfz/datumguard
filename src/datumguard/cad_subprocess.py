@@ -55,7 +55,7 @@ def apply_worker_limits() -> None:
         except (OSError, ValueError):
             return
 
-    # Native OpenCascade/VTK wheels map large shared-library address ranges on Linux.
+    # Native OpenCascade wheels map large shared-library address ranges on Linux.
     # A 1 GiB RLIMIT_AS (and especially a low RLIMIT_NPROC on shared CI hosts) can abort a
     # healthy parser before it reads input. The container/cgroup remains the primary RSS
     # boundary; this higher address-space ceiling is a second, best-effort runaway guard.

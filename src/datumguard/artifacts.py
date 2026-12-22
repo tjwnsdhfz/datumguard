@@ -13,13 +13,11 @@ from ezdxf.document import Drawing
 from ezdxf.entities.dxfentity import DXFEntity
 from ezdxf.filemanagement import new
 from ezdxf.lldxf.const import DXFError
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.units import mm
-from reportlab.pdfgen import canvas
 from shapely.geometry import Polygon
 
 from .core import compute_artifact_hash, expand_features, feature_geometry, outline_geometry
 from .models import CircularHole, DesignContract, Slot
+from .vector_pdf import A4_LANDSCAPE, Sheet, mm
 
 DXF_LAYERS = ("OUTLINE", "CUT", "CENTER", "DIM", "CONSTRUCTION", "META")
 XDATA_APP_ID = "DATUMGUARD"
@@ -229,30 +227,21 @@ def render_pdf(
     contract_hash: str,
     artifact_hash: str,
 ) -> bytes:
-    output = io.BytesIO()
-    page_width, page_height = landscape(A4)
-    pdf = canvas.Canvas(
-        output,
-        pagesize=(page_width, page_height),
-        pageCompression=1,
-        invariant=1,
-    )
-    pdf.setTitle(f"DatumGuard - {contract.metadata.project_name}")
-    pdf.setAuthor("DatumGuard")
+    page_width, page_height = A4_LANDSCAPE
+    pdf = Sheet(A4_LANDSCAPE, f"DatumGuard - {contract.metadata.project_name}")
 
-    pdf.setFillColorRGB(0.05, 0.12, 0.10)
-    pdf.rect(0, page_height - 30 * mm, page_width, 30 * mm, fill=1, stroke=0)
-    pdf.setFillColorRGB(1, 1, 1)
-    pdf.setFont("Helvetica-Bold", 18)
-    pdf.drawString(16 * mm, page_height - 18 * mm, "DATUMGUARD VERIFIED DRAWING")
-    pdf.setFont("Helvetica", 9)
-    pdf.drawRightString(page_width - 16 * mm, page_height - 17 * mm, "STATUS: PASSED")
+    pdf.stream.set_color_rgb(0.05, 0.12, 0.10)
+    pdf.stream.rectangle(0, page_height - 30 * mm, page_width, 30 * mm)
+    pdf.stream.fill()
+    pdf.stream.set_color_rgb(1, 1, 1)
+    pdf.font("Helvetica-Bold", 18)
+    pdf.text(16 * mm, page_height - 18 * mm, "DATUMGUARD VERIFIED DRAWING")
+    pdf.passed_label(page_width - 16 * mm, page_height - 17 * mm, 9)
 
-    pdf.setFillColorRGB(0.75, 0.08, 0.06)
-    pdf.setFont("Helvetica-Bold", 22)
-    pdf.drawCentredString(page_width / 2, page_height - 48 * mm, "DO NOT SCALE")
-    pdf.setFillColorRGB(0.12, 0.16, 0.14)
-    pdf.setFont("Helvetica", 10)
+    pdf.stream.set_color_rgb(0.75, 0.08, 0.06)
+    pdf.scale_warning(page_width / 2, page_height - 48 * mm, 22, centered=True)
+    pdf.stream.set_color_rgb(0.12, 0.16, 0.14)
+    pdf.font("Helvetica", 10)
     rows = [
         ("Project", contract.metadata.project_name),
         ("Revision", contract.metadata.revision),
@@ -264,23 +253,22 @@ def render_pdf(
     ]
     y = page_height - 67 * mm
     for label, value in rows:
-        pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawString(20 * mm, y, f"{label}:")
-        pdf.setFont("Helvetica", 8.5)
+        pdf.font("Helvetica-Bold", 9)
+        pdf.text(20 * mm, y, f"{label}:")
+        pdf.font("Helvetica", 8.5)
         safe_value = str(value).encode("latin-1", "replace").decode("latin-1")
-        pdf.drawString(48 * mm, y, safe_value[:110])
+        pdf.text(48 * mm, y, safe_value[:110])
         y -= 8 * mm
 
-    pdf.setStrokeColorRGB(0.08, 0.25, 0.20)
+    pdf.stream.set_color_rgb(0.08, 0.25, 0.20, stroke=True)
     pdf.line(16 * mm, 18 * mm, page_width - 16 * mm, 18 * mm)
-    pdf.setFont("Helvetica", 7.5)
-    pdf.drawString(
+    pdf.font("Helvetica", 7.5)
+    pdf.text(
         16 * mm,
         11 * mm,
         "DatumGuard MVP does not certify structural safety, regulations, or industrial standards.",
     )
-    pdf.save()
-    return output.getvalue()
+    return pdf.render()
 
 
 def build_verified_bundle(

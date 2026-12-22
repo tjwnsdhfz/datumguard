@@ -19,11 +19,6 @@ from typing import Any, cast
 
 import ezdxf
 from ezdxf import bbox, recover
-from ezdxf.addons.drawing import layout
-from ezdxf.addons.drawing.config import Configuration, ImagePolicy
-from ezdxf.addons.drawing.frontend import Frontend
-from ezdxf.addons.drawing.properties import RenderContext
-from ezdxf.addons.drawing.svg import SVGBackend
 from ezdxf.filemanagement import readfile
 from ezdxf.lldxf.const import DXFError
 from ezdxf.lldxf.tagger import ascii_tags_loader, binary_tags_loader
@@ -43,6 +38,7 @@ from .cad_subprocess import CadWorkerFailure, run_cad_worker, run_parser_worker
 from .dxf_deep import definition_changes, review_drawing
 from .dxf_object_review import compare_objects, review_objects
 from .dxf_partial import Fingerprints, partial_changes, partial_fingerprints
+from .dxf_preview import render_dxf_svg as _render_dxf_svg
 from .models import ErrorInfo, Evidence, Violation
 from .operations import ARTIFACT_SINGLE_FLIGHT
 
@@ -290,20 +286,6 @@ def _datumguard_xdata(entities: list[Any]) -> tuple[int, str | None]:
             if value.startswith("design_kind="):
                 design_kind = value.split("=", 1)[1]
     return count, design_kind
-
-
-def _render_dxf_svg(document: Any) -> str | None:
-    try:
-        backend = SVGBackend()
-        config = Configuration(image_policy=ImagePolicy.IGNORE)
-        Frontend(RenderContext(document), backend, config=config).draw_layout(
-            document.modelspace(), finalize=True
-        )
-        svg = backend.get_string(layout.Page(0, 0), xml_declaration=False)
-        svg = re.sub(r"<image\b[^>]*(?:/>|>.*?</image>)", "", svg, flags=re.DOTALL)
-        return svg if len(svg.encode("utf-8")) <= 2_000_000 else None
-    except (DXFError, ValueError, TypeError, AttributeError):
-        return None
 
 
 def _canonical_value(value: Any, *, digits: int | None = None) -> Any:
@@ -1040,7 +1022,7 @@ def _audit_step(filename: str, data: bytes, artifact_hash: str) -> ArtifactAudit
         evidence=[
             Evidence(
                 type="artifact_audit",
-                source="isolated_cadquery_opencascade_step_reimport",
+                source="isolated_ocp_opencascade_step_reimport",
                 details={
                     "normalized_unit": "mm",
                     "original_preserved": True,

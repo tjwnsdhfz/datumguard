@@ -13,9 +13,6 @@ from ezdxf.document import Drawing
 from ezdxf.entities.dxfentity import DXFEntity
 from ezdxf.filemanagement import new
 from ezdxf.lldxf.const import DXFError
-from reportlab.lib.pagesizes import A3, landscape
-from reportlab.lib.units import mm
-from reportlab.pdfgen import canvas
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
@@ -33,6 +30,7 @@ from .piping_models import (
     Reducer,
     Valve,
 )
+from .vector_pdf import A3_LANDSCAPE, Sheet, mm
 
 PIPING_DXF_LAYERS = (
     "P-PIPE",
@@ -387,15 +385,12 @@ def render_piping_pdf(
     contract_hash: str,
     artifact_hash: str,
 ) -> bytes:
-    output = io.BytesIO()
-    page_width, page_height = landscape(A3)
-    pdf = canvas.Canvas(output, pagesize=(page_width, page_height), invariant=1)
-    pdf.setTitle(f"DatumGuard Piping - {contract.metadata.project_name}")
-    pdf.setFont("Helvetica-Bold", 16)
-    pdf.drawString(15 * mm, page_height - 15 * mm, contract.metadata.project_name[:70])
-    pdf.setFont("Helvetica-Bold", 18)
-    pdf.setFillColorRGB(0.75, 0.08, 0.06)
-    pdf.drawRightString(page_width - 15 * mm, page_height - 15 * mm, "DO NOT SCALE")
+    page_width, page_height = A3_LANDSCAPE
+    pdf = Sheet(A3_LANDSCAPE, f"DatumGuard Piping - {contract.metadata.project_name}")
+    pdf.font("Helvetica-Bold", 16)
+    pdf.text(15 * mm, page_height - 15 * mm, contract.metadata.project_name[:70])
+    pdf.stream.set_color_rgb(0.75, 0.08, 0.06)
+    pdf.scale_warning(page_width - 15 * mm, page_height - 15 * mm, 18)
 
     geometries = piping_geometry_map(contract)
     min_x, min_y, max_x, max_y = unary_union(list(geometries.values())).bounds
@@ -409,29 +404,28 @@ def render_piping_pdf(
             draw_bottom + (point[1] - min_y) * scale,
         )
 
-    pdf.setStrokeColorRGB(0.12, 0.43, 0.39)
-    pdf.setLineCap(1)
+    pdf.stream.set_color_rgb(0.12, 0.43, 0.39, stroke=True)
+    pdf.stream.set_line_cap(1)
     nodes = {node.id: node for node in contract.nodes}
     for segment in contract.segments:
         start = xy(nodes[segment.start_node_id].point)
         end = xy(nodes[segment.end_node_id].point)
-        pdf.setLineWidth(max(segment.nominal_diameter * scale, 1.2))
+        pdf.stream.set_line_width(max(segment.nominal_diameter * scale, 1.2))
         pdf.line(start[0], start[1], end[0], end[1])
-    pdf.setFillColorRGB(0.88, 0.28, 0.17)
+    pdf.stream.set_color_rgb(0.88, 0.28, 0.17)
     for component in contract.components:
         segment = next(item for item in contract.segments if item.id == component.segment_id)
         point = xy(point_at_offset(contract, segment, component.offset))
-        pdf.circle(point[0], point[1], 1.6 * mm, fill=1, stroke=0)
-    pdf.setFillColorRGB(0.1, 0.1, 0.1)
-    pdf.setFont("Helvetica", 7)
-    pdf.drawString(
+        pdf.disk(point[0], point[1], 1.6 * mm)
+    pdf.stream.set_color_rgb(0.1, 0.1, 0.1)
+    pdf.font("Helvetica", 7)
+    pdf.text(
         15 * mm,
         17 * mm,
         f"Revision {contract.metadata.revision} | Units mm | DXF authority",
     )
-    pdf.drawString(15 * mm, 12 * mm, f"Contract {contract_hash} | Artifact {artifact_hash}")
-    pdf.save()
-    return output.getvalue()
+    pdf.text(15 * mm, 12 * mm, f"Contract {contract_hash} | Artifact {artifact_hash}")
+    return pdf.render()
 
 
 def build_verified_piping_bundle(

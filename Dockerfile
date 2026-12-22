@@ -30,7 +30,7 @@ WORKDIR /app
 
 RUN groupadd --system datumguard && useradd --system --gid datumguard datumguard
 
-# OpenCascade/VTK wheels use these runtime libraries for STEP tessellation.
+# OpenCascade wheels use these runtime libraries for STEP tessellation.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libxext6 \

@@ -9,10 +9,6 @@ import re
 import zipfile
 from typing import Any
 
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.units import mm
-from reportlab.pdfgen import canvas
-
 from .artifact_service import audit_artifact
 from .cad_subprocess import CadWorkerFailure, run_cad_worker
 from .models import Evidence, Measurement, RunStatus, Violation
@@ -22,6 +18,7 @@ from .solid_models import (
     SolidPartContract,
     SolidRunResponse,
 )
+from .vector_pdf import A4_LANDSCAPE, Sheet, mm
 
 HASH_GRID_MM = 0.001
 
@@ -180,26 +177,17 @@ def _render_pdf(
     artifact_hash: str,
     measurements: list[Measurement],
 ) -> bytes:
-    output = io.BytesIO()
-    page_width, page_height = landscape(A4)
-    pdf = canvas.Canvas(
-        output,
-        pagesize=(page_width, page_height),
-        pageCompression=1,
-        invariant=1,
-    )
-    pdf.setTitle(f"DatumGuard STEP - {contract.metadata.project_name}")
-    pdf.setAuthor("DatumGuard")
-    pdf.setFillColorRGB(0.02, 0.02, 0.025)
-    pdf.rect(0, page_height - 30 * mm, page_width, 30 * mm, fill=1, stroke=0)
-    pdf.setFillColorRGB(1, 1, 1)
-    pdf.setFont("Helvetica-Bold", 17)
-    pdf.drawString(16 * mm, page_height - 18 * mm, "DATUMGUARD VERIFIED STEP SOLID")
-    pdf.setFont("Helvetica", 8)
-    pdf.drawRightString(page_width - 16 * mm, page_height - 17 * mm, "STATUS: PASSED")
-    pdf.setFillColorRGB(0.72, 0.08, 0.06)
-    pdf.setFont("Helvetica-Bold", 22)
-    pdf.drawCentredString(page_width / 2, page_height - 47 * mm, "DO NOT SCALE")
+    page_width, page_height = A4_LANDSCAPE
+    pdf = Sheet(A4_LANDSCAPE, f"DatumGuard STEP - {contract.metadata.project_name}")
+    pdf.stream.set_color_rgb(0.02, 0.02, 0.025)
+    pdf.stream.rectangle(0, page_height - 30 * mm, page_width, 30 * mm)
+    pdf.stream.fill()
+    pdf.stream.set_color_rgb(1, 1, 1)
+    pdf.font("Helvetica-Bold", 17)
+    pdf.text(16 * mm, page_height - 18 * mm, "DATUMGUARD VERIFIED STEP SOLID")
+    pdf.passed_label(page_width - 16 * mm, page_height - 17 * mm, 8)
+    pdf.stream.set_color_rgb(0.72, 0.08, 0.06)
+    pdf.scale_warning(page_width / 2, page_height - 47 * mm, 22, centered=True)
     rows = [
         ("Project", contract.metadata.project_name),
         ("Revision", contract.metadata.revision),
@@ -210,26 +198,25 @@ def _render_pdf(
         ("Dimensions", f"{sum(item.passed for item in measurements)}/{len(measurements)} passed"),
         ("Authority", "solid.step in this verified bundle"),
     ]
-    pdf.setFillColorRGB(0.08, 0.09, 0.1)
+    pdf.stream.set_color_rgb(0.08, 0.09, 0.1)
     y = page_height - 65 * mm
     for label, value in rows:
-        pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawString(20 * mm, y, f"{label}:")
-        pdf.setFont("Helvetica", 8.5)
+        pdf.font("Helvetica-Bold", 9)
+        pdf.text(20 * mm, y, f"{label}:")
+        pdf.font("Helvetica", 8.5)
         safe_value = str(value).encode("latin-1", "replace").decode("latin-1")
-        pdf.drawString(53 * mm, y, safe_value[:120])
+        pdf.text(53 * mm, y, safe_value[:120])
         y -= 8 * mm
-    pdf.setStrokeColorRGB(0.1, 0.1, 0.12)
+    pdf.stream.set_color_rgb(0.1, 0.1, 0.12, stroke=True)
     pdf.line(16 * mm, 18 * mm, page_width - 16 * mm, 18 * mm)
-    pdf.setFont("Helvetica", 7.5)
-    pdf.drawString(
+    pdf.font("Helvetica", 7.5)
+    pdf.text(
         16 * mm,
         11 * mm,
         "Geometry verification only. No structural, pressure, material, code, "
         "or manufacturing certification.",
     )
-    pdf.save()
-    return output.getvalue()
+    return pdf.render()
 
 
 def _build_bundle(
@@ -335,7 +322,7 @@ def run_solid_design(contract: SolidPartContract) -> SolidRunResponse:
             evidence=[
                 Evidence(
                     type="step_generation_failure",
-                    source="cadquery_opencascade_writer",
+                    source="ocp_opencascade_writer",
                     details=violation.details,
                 )
             ],
@@ -396,12 +383,12 @@ def run_solid_design(contract: SolidPartContract) -> SolidRunResponse:
     evidence = [
         Evidence(
             type="canonical_solid_generation",
-            source="isolated_cadquery_opencascade_writer",
+            source="isolated_ocp_opencascade_writer",
             details={"serialized_before_verification": True, "isolated_process": True},
         ),
         Evidence(
             type="independent_step_remeasurement",
-            source="isolated_cadquery_opencascade_step_reimport",
+            source="isolated_ocp_opencascade_step_reimport",
             details={
                 "writer_memory_reused": False,
                 "comparison_epsilon_mm": contract.tolerance_mm,
