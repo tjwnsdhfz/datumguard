@@ -588,6 +588,18 @@ class OperationalMiddleware:
         self.app = app
         self.controls = controls
         self.logger = _logger()
+        # Keep cancelled requests' in-flight work alive until its real completion.
+        self._draining: set[asyncio.Future[None]] = set()
+
+    def _drain(self, task: asyncio.Future[None], lease: GateLease) -> None:
+        def finished(done: asyncio.Future[None]) -> None:
+            self._draining.discard(done)
+            lease.release()
+            if not done.cancelled() and done.exception() is not None:
+                self.logger.warning("Cancelled CAD request failed while draining")
+
+        self._draining.add(task)
+        task.add_done_callback(finished)
 
     async def _respond(
         self,
@@ -672,9 +684,13 @@ class OperationalMiddleware:
         lease: GateLease | None = None
         status_code = 500
         response_started = False
+        body_complete = False
+        abandoned = False
 
         async def tracked_send(message: Message) -> None:
             nonlocal status_code, response_started
+            if abandoned:
+                return
             if message["type"] == "http.response.start":
                 response_started = True
                 status_code = int(message["status"])
@@ -688,13 +704,23 @@ class OperationalMiddleware:
             await send(message)
 
         received_bytes = 0
+        declared_length: int | None = None
 
         async def limited_receive() -> Message:
-            nonlocal received_bytes
+            nonlocal received_bytes, body_complete
+            if abandoned:
+                return {"type": "http.disconnect"}
+            # The handler may still await the final empty upload frame even
+            # after receiving all declared bytes. It is safe to stop that read.
+            body_complete = False
             message = await receive()
             if message["type"] == "http.request":
                 body = cast(bytes, message.get("body", b""))
                 received_bytes += len(body)
+                # Some transports emit an empty final frame after all declared bytes.
+                body_complete = not message.get("more_body", False) or (
+                    declared_length is not None and received_bytes == declared_length
+                )
                 if received_bytes > self.controls.max_body_bytes:
                     raise _RequestBodyTooLarge
             return message
@@ -835,7 +861,22 @@ class OperationalMiddleware:
 
                 downstream_receive = replay_receive
 
-            await self.app(scope, downstream_receive, tracked_send)
+            if lease is None:
+                await self.app(scope, downstream_receive, tracked_send)
+            else:
+                # Cancelling an await on a sync handler does not stop the worker
+                # thread. Keep its reservation until the handler has returned.
+                task = asyncio.ensure_future(self.app(scope, downstream_receive, tracked_send))
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    abandoned = True
+                    if not body_complete or response_started:
+                        # No worker is computing during upload or response I/O.
+                        task.cancel()
+                    self._drain(task, lease)
+                    lease = None
+                    raise
         except _RequestBodyTooLarge:
             status_code = 413
             if not response_started:
