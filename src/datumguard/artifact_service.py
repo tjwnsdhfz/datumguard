@@ -652,6 +652,15 @@ def _dxf_fingerprints(
         units_known=_has_single_dxf_unit(data, int(document.units)),
         audit_clean=not (auditor.has_errors or auditor.has_fixes),
     )
+    return _fingerprints_from_document(document, entities, completeness, observations)
+
+
+def _fingerprints_from_document(
+    document: Any,
+    entities: list[Any],
+    completeness: DxfCompleteness,
+    observations: Fingerprints | None,
+) -> tuple[Counter[str], dict[str, str], DxfCompleteness]:
     xref_names = {name.lower() for name in completeness.xref_names}
     fingerprints: Counter[str] = Counter()
     handles: dict[str, str] = {}
@@ -677,7 +686,13 @@ def _dxf_fingerprints(
     return fingerprints, handles, completeness
 
 
-def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditResponse:
+def _audit_dxf(
+    filename: str,
+    data: bytes,
+    artifact_hash: str,
+    *,
+    revision: dict[str, Any] | None = None,
+) -> ArtifactAuditResponse:
     try:
         document, auditor = _read_dxf(data)
     except (OSError, UnicodeError, DXFError, ValueError) as exc:
@@ -703,6 +718,18 @@ def _audit_dxf(filename: str, data: bytes, artifact_hash: str) -> ArtifactAuditR
         audit_clean=not (auditor.has_errors or auditor.has_fixes),
     )
     entities = entities[:MAX_DXF_MODELSPACE_ENTITIES]
+    if revision is not None:
+        # Capture stored geometry before extents or preview rendering touches the document.
+        observations: Fingerprints = {}
+        records, handles, fingerprint_scope = _fingerprints_from_document(
+            document, entities, completeness, observations
+        )
+        revision.update(
+            observations=observations,
+            fingerprints=dict(records),
+            handles=handles,
+            completeness=fingerprint_scope.model_dump(mode="json"),
+        )
     entity_counts = Counter(entity.dxftype() for entity in entities)
     # Opaque DXFTagStorage records may not expose a layer attribute. Keep them
     # in coverage and object diagnostics without inventing a default layer.
@@ -1234,30 +1261,36 @@ def _audit_in_parser_worker(
         )
         return ArtifactAuditResponse.model_validate(result)
     except (CadWorkerFailure, ValueError, TypeError, KeyError) as exc:
-        if isinstance(exc, CadWorkerFailure) and exc.details.get("failure") == "timeout":
-            return _failed_audit(
-                filename,
-                data,
-                code="DG_ARTIFACT_PARSER_TIMEOUT",
-                message="검사 시간 한도를 초과했습니다. 파일 손상 여부는 확인되지 않았습니다.",
-                details={"isolated_worker": True, "failure": "timeout"},
-                artifact_format=artifact_format,
-            )
+        return _parser_failure(filename, data, artifact_format, exc)
+
+
+def _parser_failure(
+    filename: str, data: bytes, artifact_format: ArtifactFormat, exc: Exception
+) -> ArtifactAuditResponse:
+    if isinstance(exc, CadWorkerFailure) and exc.details.get("failure") == "timeout":
         return _failed_audit(
             filename,
             data,
-            code=f"DG_ARTIFACT_{artifact_format.upper()}_READ_FAILED",
-            message="격리된 CAD parser가 파일을 안전하게 처리하지 못했습니다.",
-            details={
-                "isolated_worker": True,
-                "failure": (
-                    str(exc.details.get("failure", "worker_failure"))
-                    if isinstance(exc, CadWorkerFailure)
-                    else "invalid_result"
-                ),
-            },
+            code="DG_ARTIFACT_PARSER_TIMEOUT",
+            message="검사 시간 한도를 초과했습니다. 파일 손상 여부는 확인되지 않았습니다.",
+            details={"isolated_worker": True, "failure": "timeout"},
             artifact_format=artifact_format,
         )
+    return _failed_audit(
+        filename,
+        data,
+        code=f"DG_ARTIFACT_{artifact_format.upper()}_READ_FAILED",
+        message="격리된 CAD parser가 파일을 안전하게 처리하지 못했습니다.",
+        details={
+            "isolated_worker": True,
+            "failure": (
+                str(exc.details.get("failure", "worker_failure"))
+                if isinstance(exc, CadWorkerFailure)
+                else "invalid_result"
+            ),
+        },
+        artifact_format=artifact_format,
+    )
 
 
 def _audit_artifact_uncached(filename: str, data: bytes) -> ArtifactAuditResponse:
@@ -1330,17 +1363,7 @@ def _metric_deltas(
 
 
 def _comparison_inputs(before: bytes, after: bytes, *, include_objects: bool) -> dict[str, Any]:
-    # Amortize worker startup for small pairs only. Large revisions retain
-    # independent process memory and output budgets for each fingerprint.
-    if max(len(before), len(after)) <= MAX_PAIRED_DXF_BYTES:
-        return run_parser_worker(
-            {
-                "operation": "dxf_pair",
-                "content_base64": base64.b64encode(before).decode("ascii"),
-                "after_base64": base64.b64encode(after).decode("ascii"),
-                "include_objects": include_objects,
-            }
-        )
+    # Large drawings retain independent process memory and output budgets.
     result = {
         key: run_parser_worker(
             {
@@ -1388,8 +1411,51 @@ def _compare_artifacts_uncached(
     candidate_filename: str,
     candidate_data: bytes,
 ) -> ArtifactComparisonResponse:
-    baseline = audit_artifact(baseline_filename, baseline_data)
-    candidate = audit_artifact(candidate_filename, candidate_data)
+    before = _safe_filename(baseline_filename)
+    after = _safe_filename(candidate_filename)
+    limit = min(MAX_PAIRED_DXF_BYTES, MAX_ARTIFACT_BYTES)
+    if (
+        0 < len(baseline_data) <= limit
+        and 0 < len(candidate_data) <= limit
+        and _detect_format(before, baseline_data) == "dxf"
+        and _detect_format(after, candidate_data) == "dxf"
+    ):
+        try:
+            result = run_parser_worker(
+                {
+                    "operation": "dxf_pair",
+                    "filename": before,
+                    "after_filename": after,
+                    "content_base64": base64.b64encode(baseline_data).decode("ascii"),
+                    "after_base64": base64.b64encode(candidate_data).decode("ascii"),
+                }
+            )
+            return ArtifactComparisonResponse.model_validate(result)
+        except (CadWorkerFailure, ValueError, TypeError, KeyError) as exc:
+            # Never retry a timed-out or oversized comparison by spawning more workers.
+            return _assemble_comparison(
+                _parser_failure(before, baseline_data, "dxf", exc),
+                _parser_failure(after, candidate_data, "dxf", exc),
+                baseline_data,
+                candidate_data,
+                paired={},
+            )
+    return _assemble_comparison(
+        audit_artifact(before, baseline_data),
+        audit_artifact(after, candidate_data),
+        baseline_data,
+        candidate_data,
+    )
+
+
+def _assemble_comparison(
+    baseline: ArtifactAuditResponse,
+    candidate: ArtifactAuditResponse,
+    baseline_data: bytes,
+    candidate_data: bytes,
+    *,
+    paired: dict[str, Any] | None = None,
+) -> ArtifactComparisonResponse:
     baseline_hash = baseline.artifact_hash or "sha256:unavailable"
     candidate_hash = candidate.artifact_hash or "sha256:unavailable"
     same_artifact = baseline_hash == candidate_hash and baseline_hash != "sha256:unavailable"
@@ -1439,9 +1505,16 @@ def _compare_artifacts_uncached(
                 any(i.code == "DG_DXF_OBJECT_REVIEW_REQUIRED" for i in audit.issues)
                 for audit in (baseline, candidate)
             )
-            inputs = _comparison_inputs(
-                baseline_data, candidate_data, include_objects=before_limited or after_limited
-            )
+            if paired is None:
+                inputs = _comparison_inputs(
+                    baseline_data, candidate_data, include_objects=before_limited or after_limited
+                )
+            else:
+                if not paired.get("before") or not paired.get("after"):
+                    raise ValueError("Incomplete DXF pair")
+                inputs = paired
+                if before_limited or after_limited:
+                    inputs["object_changes"] = compare_objects(baseline_data, candidate_data)
             (
                 baseline_fingerprints,
                 baseline_handles,
@@ -1666,12 +1739,24 @@ def parser_worker_main() -> None:
         if operation == "dxf_pair":
             if max(len(content), len(candidate)) > MAX_PAIRED_DXF_BYTES:
                 raise ValueError("DXF pair exceeds the small-file limit")
-            result = {
-                "before": _fingerprint_payload(content),
-                "after": _fingerprint_payload(candidate),
-            }
-            if payload.get("include_objects"):
-                result["object_changes"] = compare_objects(content, candidate)
+            # Process one document at a time in this disposable worker. Return
+            # only the final response, not the intermediate fingerprint maps.
+            pair: dict[str, Any] = {"before": {}, "after": {}}
+            before = _audit_dxf(
+                _safe_filename(str(payload["filename"])),
+                content,
+                _sha256(content),
+                revision=pair["before"],
+            )
+            after = _audit_dxf(
+                _safe_filename(str(payload["after_filename"])),
+                candidate,
+                _sha256(candidate),
+                revision=pair["after"],
+            )
+            result = _assemble_comparison(
+                before, after, content, candidate, paired=pair
+            ).model_dump(mode="json")
         else:
             result = compare_objects(content, candidate)
     elif operation == "dxf_fingerprints":
