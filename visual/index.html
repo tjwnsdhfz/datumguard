@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'">
+<title>외벽 끝점과 DXF 내보내기 · DatumGuard</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#203240;--gray:#506573;--line:#cbd5d8;--green:#086550;--red:#b5361d;--paper:#fbfcfa;--signal:var(--red);--tint:#ffede4}
+body{margin:0;color:var(--ink);background:#f1f4f3;font:16px/1.55 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+main,header{width:min(1340px,94%);margin:auto}
+header,.flex,.field,.brand,.group,.legend,.legend span{display:flex;align-items:center;gap:10px}
+header,.flex,.field{justify-content:space-between}
+header{height:75px;border-bottom:1px solid #bfcdd1}
+.brand{font-size:21px;font-weight:800;letter-spacing:-.6px}
+.brand small{font-size:14px;font-weight:500;color:var(--gray);border-left:1px solid #b7c6ca;padding-left:15px;margin-left:5px}
+button,input,summary{font:inherit;min-height:44px;min-width:44px;cursor:pointer;color:inherit}
+button,input[type=number]{background:white;border:1px solid #a7b8be;border-radius:5px;font-weight:650;padding:7px 12px}
+button:hover:not(:disabled),summary:hover{background:#e5edec}
+button[aria-pressed=true],button[aria-pressed=true]:hover:not(:disabled){background:var(--ink);color:white;border-color:var(--ink)}
+:focus-visible{outline:3px solid #1682bc;outline-offset:3px}
+#reset{display:flex;align-items:center;gap:7px;background:transparent;border:0;padding:8px}
+#reset:hover{background:#dce5e4}
+.intro{margin:25px 0 20px;gap:22px}
+h1{font-size:clamp(25px,2.35vw,36px);letter-spacing:-.045em;margin:0 0 5px;line-height:1.32}
+p,figure,h2{margin:0}
+p{color:var(--gray)}
+#verdict{display:flex;gap:10px;align-items:center;font-size:clamp(20px,1.8vw,26px);font-weight:800;color:var(--signal);white-space:nowrap}
+#verdict::before{content:"";display:block;width:13px;height:13px;background:currentColor;border-radius:50%;box-shadow:0 0 0 5px var(--tint);margin-right:5px}
+body.pass{--signal:var(--green);--tint:#d6eee7}
+.lab{display:grid;grid-template-columns:minmax(0,1fr) 356px;grid-template-areas:"drawing gap" "drawing door" "drawing export";grid-template-rows:auto auto 1fr;background:var(--paper);border:1px solid var(--line)}
+figure{grid-area:drawing;display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+#sheet{flex:1;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;min-width:0}
+#sheet svg{display:block;width:100%;min-width:0}
+body.stale #sheet,body.stale #errors{opacity:.55}
+body.stale #verdict{white-space:normal;font-size:17px}
+.legend{flex-wrap:wrap;gap:8px 20px;padding:13px 20px;border-top:1px solid var(--line);font-size:14px;color:var(--gray)}
+.legend span{gap:7px}
+.legend i{display:inline-block;background:var(--ink);width:19px;height:7px}
+.legend .window{height:6px;border-block:2px solid #1679a2;background:transparent}
+.legend .column{width:11px;height:11px}
+.legend .units{margin-left:auto}
+.control,.export{padding:19px 22px;min-width:0;background:white}
+.control{border-bottom:1px solid var(--line)}
+.gap{grid-area:gap}
+.door{grid-area:door}
+.export{grid-area:export;display:flex;flex-direction:column;justify-content:center;gap:10px}
+.field{font-weight:750;font-size:17px;letter-spacing:-.03em;gap:6px}
+.number{display:flex;align-items:center;gap:6px;color:var(--gray);font-weight:500;font-size:15px;letter-spacing:0}
+input[type=number]{width:113px;text-align:right;cursor:text;font-size:18px;padding:6px;color:var(--ink)}
+input:invalid{border-color:var(--red)}
+input[type=range]{width:100%;margin:4px 0;accent-color:var(--ink);display:block}
+.group{gap:6px}
+.group button{font-size:15px;flex:auto;padding:6px}
+.door .group{margin:13px 0 9px}
+.control p,.export p,details{font-size:14px}
+.gap p{margin-top:10px}
+#doorResult.bad,#gapResult.bad{color:var(--red)}
+#save{display:block;border:0;background:var(--green);color:white;width:100%;min-height:49px;font-size:17px}
+#save:disabled{background:#e3e8e9;color:#52616b;cursor:not-allowed}
+#save:hover:not(:disabled){background:#074c3e}
+#reason{font-size:16px;color:var(--signal);font-weight:700}
+#errors{margin:0;padding:0;list-style:none}
+#errors li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 20px;padding:13px 18px;border:1px solid var(--line);border-top:0;background:#fff}
+code{font:600 14px/1.5 Consolas,monospace;color:var(--red);overflow-wrap:anywhere}
+#errors .ok{color:var(--green)}
+details{margin:16px 0 30px}
+summary{font-size:16px;font-weight:700;padding:10px 0}
+details p{margin:8px 0;max-width:95ch}
+@media(max-width:1070px){
+ .lab{grid-template-columns:minmax(0,1fr) 320px}
+ .control,.export{padding:15px}
+ .legend{gap:6px 14px}
+}
+@media(max-width:960px){
+ .lab{grid-template-columns:1fr 1fr;grid-template-areas:"gap door" "drawing drawing" "export export"}
+ .gap{border-right:1px solid var(--line)}
+ figure{border-right:0;border-bottom:1px solid var(--line)}
+ .intro{flex-wrap:wrap;gap:11px}
+ #verdict{padding-left:6px}
+ #errors li{grid-template-columns:1fr}
+}
+@media(max-width:680px){
+ main,header{width:94%}
+ header{height:58px}
+ .brand{gap:7px;font-size:19px}
+ .brand small{display:none}
+ .lab{display:block}
+ .intro{margin:15px 2px}
+ h1{font-size:23px}
+ .intro p{font-size:14px}
+ .gap{border-right:0}
+ .control,.export{padding:13px}
+ .group{gap:4px}
+ .group button{padding:6px 3px;font-size:14px}
+ .field{font-size:16px}
+ .legend{padding:12px;font-size:13px}
+ .legend .units{margin-left:0}
+ #errors li{font-size:15px;padding:12px}
+ code{font-size:13px}
+}
+@media(max-width:365px){
+ .field{flex-wrap:wrap}
+ .group{flex-wrap:wrap}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+      <path d="M3 10V29H29V3H10M12 29V14H29" fill="none" stroke="#203240" stroke-width="3.5"/>
+      <path d="M3 7V3H7" fill="none" stroke="#b5361d" stroke-width="4"/>
+    </svg>DatumGuard <small>DXF 검증 실험</small>
+  </div>
+  <button type="button" id="reset"><svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8a7.1 7.1 0 1 1 .6 6M3 2v6h6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>초기화</button>
+</header>
+<main>
+  <div class="intro flex">
+    <div>
+      <h1>외벽이 얼마나 벌어지면 DXF 저장이 막힐까?</h1>
+      <p>12 × 8 m 스튜디오 합성 예시 · 외벽 폐합 허용값 1 mm는 예제 계약값이며 건축 법규와 무관합니다.</p>
+    </div>
+    <div id="verdict" role="status"></div>
+  </div>
+  <div class="lab">
+    <section class="control gap" aria-label="외벽 조정">
+      <label class="field" for="gap">북측 외벽 끝점 간격
+        <span class="number"><input type="number" id="gap" min="0" max="1000" step="0.0001" value="300" required> mm</span>
+      </label>
+      <input id="slider" type="range" min="0" max="1000" value="300" step="1" aria-label="북측 외벽 간격을 1 mm씩 조절">
+      <div class="group" aria-label="간격 바로가기 (mm)">
+        <button data-gap="0">0</button><button data-gap="1">1</button><button data-gap="1.0001">1.0001</button><button data-gap="300">300</button>
+      </div>
+      <p id="gapResult"></p>
+    </section>
+    <figure>
+      <div id="sheet"></div>
+      <figcaption class="legend">
+        <span><i></i>외벽 200 · 내벽 100</span><span><i class="window"></i>창</span>
+        <span><i class="column"></i>기둥 400 × 400</span>
+        <span class="units">단위 mm · 확대창은 간격에 맞춰 표시</span>
+      </figcaption>
+    </figure>
+    <section class="control door" aria-label="문 조정">
+      <label class="field" for="offset">남측 출입문 시작점
+        <span class="number"><input id="offset" type="number" min="0" max="12000" step="1" value="1200" required> mm</span>
+      </label>
+      <div class="group" aria-label="출입문 시작점 바로가기 (mm)">
+        <button data-offset="1200">1,200</button><button data-offset="11000">11,000</button><button data-offset="11001">11,001</button>
+      </div>
+      <p id="doorResult"></p>
+    </section>
+    <section class="export" aria-label="DXF 내보내기">
+      <p id="reason"></p>
+      <button type="button" id="save" disabled>DXF 저장</button>
+      <p>R12 형식입니다. 가져올 때 단위를 <strong>mm</strong>로 지정하세요. 예제 파일은 ezdxf 1.4.4로 검사했습니다. AutoCAD에서는 확인하지 않았습니다.</p>
+      <p>시각화용 최소 DXF입니다. 공식 검증 번들에 필요한 계약 정보와 증빙은 포함하지 않습니다.</p>
+    </section>
+  </div>
+  <ul id="errors" aria-label="재측정 상세 결과" aria-live="polite"></ul>
+  <details>
+    <summary>합성 예시의 출처와 검증 범위</summary>
+    <p>fixtures/examples/architecture_studio.json에 architecture_open_300mm.json의 북벽 끝점 변경만 적용했습니다. 초기값은 북벽 끝점 (300, 8000), 남쪽 벽의 서쪽 끝부터 출입문까지 1,200 mm입니다. 기준안은 간격 0 mm, 출입문 시작점 1,200 mm로 고정합니다.</p>
+    <p>간격은 0~1,000 mm에서 소수 넷째 자리까지, 문 시작점은 0~12,000 mm에서 정수로 입력합니다. 슬라이더는 1 mm 단위입니다. DXF에 벽 중심선, 문과 창 구간, 기둥 윤곽을 LINE으로 기록하고 문자열을 다시 읽어 판정합니다. 문이 열리는 방향은 설명용 기호입니다.</p>
+    <p>src/datumguard/architecture_verifier.py의 끝점 거리, 폐합, 실 구획과 문 범위 검사를 이 직사각형에 한정해 옮겼습니다. 1 mm 이내면 원래 좌표를 유지하고 면적 계산에만 연결선을 씁니다. 외벽 허용값에는 최대 10⁻⁹ mm의 반올림 오차를, 문 범위에는 0.001 mm의 오차를 허용합니다.</p>
+    <p>면적은 벽 중심선 기준입니다. 원본의 일반 다각형 분할(polygonize), 임의 DXF 읽기, 잠금 치수 및 전체 계약 검증은 지원하지 않습니다.</p>
+  </details>
+</main>
+<script src="logic.js"></script>
+<script src="drawing.js"></script>
+<script>
+'use strict';
+const { defaults, tolerance, makeDxf, inspectDxf } = DatumGuard;
+const { drawing, num } = DatumDrawing;
+const byId = id => document.getElementById(id);
+const gap = byId('gap'), offset = byId('offset'), slider = byId('slider');
+const save = byId('save'), sheet = byId('sheet');
+const mobile = matchMedia('(max-width: 680px)');
+const base = inspectDxf(makeDxf(0, defaults.offset));
+const presets = document.querySelectorAll('[data-gap],[data-offset]');
+let verifiedText = null;
+
+function render() {
+  verifiedText = null;
+  save.disabled = true;
+  document.body.classList.remove('pass');
+  const valid = gap.validity.valid && offset.validity.valid;
+  document.body.classList.toggle('stale', !valid);
+  for (const button of presets) {
+    const key = button.hasAttribute('data-gap') ? 'gap' : 'offset';
+    button.setAttribute('aria-pressed', String(byId(key).valueAsNumber === Number(button.dataset[key])));
+  }
+  if (gap.validity.valid) slider.value = gap.value;
+  if (!valid) {
+    byId('verdict').textContent = '입력 확인 필요 · 이전 유효값 기준';
+    byId('reason').textContent = '도면과 상세 결과는 이전 유효값 기준입니다. 입력을 확인하세요.';
+    byId('gapResult').classList.toggle('bad', !gap.validity.valid);
+    byId('doorResult').classList.toggle('bad', !offset.validity.valid);
+    byId('gapResult').textContent = gap.validity.valid ? '' : '간격은 0~1,000 mm, 소수 넷째 자리까지 입력하세요.';
+    byId('doorResult').textContent = offset.validity.valid ? '' : '문 시작점은 0~12,000 mm의 정수로 입력하세요.';
+    return;
+  }
+  const text = makeDxf(gap.valueAsNumber, offset.valueAsNumber);
+  const r = inspectDxf(text);
+  const wall = r.lines['wall-south'];
+  const door = r.lines['door-entry'];
+  document.body.classList.toggle('pass', r.pass);
+  byId('verdict').textContent = r.pass ? '내보내기 통과' : '내보내기 차단';
+  byId('gapResult').classList.toggle('bad', !r.closed);
+  byId('gapResult').textContent = !r.closed
+    ? '허용값 ' + tolerance + ' mm보다 ' + num(r.gap - tolerance) + ' mm 큽니다.'
+    : r.bridge ? '허용 범위 안입니다. 계산할 때만 끝점을 연결합니다.' : '두 끝점이 일치합니다.';
+  byId('doorResult').classList.toggle('bad', r.outside);
+  byId('doorResult').textContent = '시작 ' + num(r.offset) + ' + 폭 ' + num(door.length) + ' = ' + num(r.end)
+    + ' mm · ' + (r.outside ? '벽 끝에서 ' + num(r.end - wall.length) + ' mm 초과' : '벽 길이 ' + num(wall.length) + ' mm 이내');
+  sheet.innerHTML = drawing(r, base, mobile.matches);
+  const messages = {
+    DG_ARCH_EXTERIOR_OPEN: '북벽과 서벽 사이가 ' + num(r.gap) + ' mm 벌어져 총면적을 산정할 수 없습니다.',
+    DG_ARCH_ROOM_UNRESOLVED: '출입·서비스실(room-service)이 열려 있습니다. 나머지 두 실만으로는 통과할 수 없습니다.',
+    DG_ARCH_OPENING_OUTSIDE_HOST: '출입문(door-entry) 끝이 남쪽 벽을 벗어납니다. 시작점을 11,000 mm 이하로 옮기세요.'
+  };
+  byId('errors').innerHTML = r.pass
+    ? '<li class="ok">외벽 폐합 · 3개 실 확인 · 출입문 범위 통과</li>'
+    : r.codes.map(code => '<li><span>' + messages[code] + '</span><code>' + code + '</code></li>').join('');
+  byId('reason').textContent = r.pass ? 'DXF 재측정 완료 · 저장 가능'
+    : [!r.closed && '외벽 열림', r.outside && '출입문 범위 초과'].filter(Boolean).join(' · ');
+  if (r.pass) {
+    verifiedText = text;
+    save.disabled = false;
+  }
+}
+for (const input of [gap, offset]) input.addEventListener('input', render);
+slider.addEventListener('input', () => { gap.value = slider.value; render(); });
+for (const button of presets) button.addEventListener('click', () => {
+  if (button.hasAttribute('data-gap')) gap.value = button.dataset.gap;
+  else offset.value = button.dataset.offset;
+  render();
+});
+byId('reset').addEventListener('click', () => {
+  gap.value = defaults.gap;
+  offset.value = defaults.offset;
+  render();
+});
+mobile.addEventListener('change', render);
+save.addEventListener('click', () => {
+  if (!verifiedText) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([verifiedText], { type: 'application/dxf' }));
+  link.download = 'datumguard-studio.dxf';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+render();
+</script>
+</body>
+</html>
