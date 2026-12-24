@@ -123,7 +123,10 @@ const body = { classList: {
 } };
 const page = { ...context, document: { body, getElementById: id => elements[id], querySelectorAll: () => [] },
   matchMedia: () => ({ matches: true, addEventListener() {} }) };
-runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], page);
+// Extract only the single inline controller in our checked-in HTML fixture.
+const controllers = [...html.matchAll(/<script\s*>([\s\S]*?)<\/script\s*>/gi)];
+assert.equal(controllers.length, 1, 'Expected exactly one inline demo controller');
+runInNewContext(controllers[0][1], page);
 assert.equal(sheet.innerHTML, context.DatumDrawing.drawing(initial, base, true));
 for (const input of [gap, offset]) {
   gap.value = 1;
