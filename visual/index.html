@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'none'; font-src 'self' file:; object-src 'none'">
 <title>외벽 끝점과 DXF 내보내기 · DatumGuard</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#203240;--gray:#506573;--line:#cbd5d8;--green:#086550;--red:#b5361d;--paper:#fbfcfa;--signal:var(--red);--tint:#ffede4}
-body{margin:0;color:var(--ink);background:#f1f4f3;font:16px/1.55 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body{margin:0;color:var(--ink);background:#f1f4f3;font:16px/1.55 Pretendard,sans-serif;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 main,header{width:min(1340px,94%);margin:auto}
 header,.flex,.field,.brand,.group,.legend,.legend span{display:flex;align-items:center;gap:10px}
 header,.flex,.field{justify-content:space-between}
@@ -63,7 +63,7 @@ input[type=range]{width:100%;margin:4px 0;accent-color:var(--ink);display:block}
 #reason{font-size:16px;color:var(--signal);font-weight:700}
 #errors{margin:0;padding:0;list-style:none}
 #errors li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 20px;padding:13px 18px;border:1px solid var(--line);border-top:0;background:#fff}
-code{font:600 14px/1.5 Consolas,monospace;color:var(--red);overflow-wrap:anywhere}
+code{font:600 14px/1.5 Pretendard,sans-serif;color:var(--red);overflow-wrap:anywhere}
 #errors .ok{color:var(--green)}
 details{margin:16px 0 30px}
 summary{font-size:16px;font-weight:700;padding:10px 0}
@@ -105,6 +105,7 @@ details p{margin:8px 0;max-width:95ch}
  .group{flex-wrap:wrap}
 }
 </style>
+<link rel="stylesheet" href="pretendard.css">
 </head>
 <body>
 <header>

@@ -93,7 +93,7 @@
     const marker = mobile ? `M${cx} 112H17V643H40` : `M${cx} 112V73H608`;
     const description = `현재안 북벽 ${coords(r.lines['wall-north'].b)}, 서벽 ${coords(r.lines['wall-west'].a)}, 간격 ${num(r.gap)} mm. 총면적 ${area(r.gross)}. 기준안 ${area(base.gross)}.`;
     const size = preview ? `width="${width}" height="${height + extra}" ` : '';
-    return `<svg xmlns="http://www.w3.org/2000/svg" ${size}viewBox="0 0 ${width} ${height + extra}" role="img" aria-label="${description}" font-family="system-ui, 'Malgun Gothic', sans-serif">
+    return `<svg xmlns="http://www.w3.org/2000/svg" ${size}viewBox="0 0 ${width} ${height + extra}" role="img" aria-label="${description}" font-family="Pretendard,sans-serif">
     <title>${description}</title>
     <defs>
       <pattern id="unresolved" width="12" height="12" patternUnits="userSpaceOnUse">
