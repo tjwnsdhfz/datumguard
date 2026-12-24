@@ -1,5 +1,27 @@
 # DatumGuard
 
+[브라우저에서 바로 실행](https://tjwnsdhfz.github.io/labs/datumguard/index.html) · [오프라인 파일](visual/index.html) · [벡터 원본](visual/preview.svg)
+
+## 외벽이 얼마나 벌어지면 DXF 저장이 막힐까?
+
+**[12 × 8 m 평면에서 직접 실험하기](visual/index.html)** · 저장소를 내려받아 `visual/index.html`을 브라우저로 열면 설치 없이 북벽 끝점과 출입문을 옮겨 판정 변화를 볼 수 있습니다.
+
+![외벽 간격 300 mm에서 두 끝점 (300, 8000)과 (0, 8000)이 벌어져 총면적 미산정 및 저장 차단, 간격 0 mm인 기준안은 96 ㎡ 통과](visual/cover.png)
+
+**1 mm와 1.0001 mm를 번갈아 눌러 보세요.** 출입문 시작점이 기본값 1,200 mm일 때 외벽 간격 0 mm와 1 mm는 총면적 96 ㎡로 통과합니다. 1.0001 mm와 300 mm에서는 외벽이 열려 출입·서비스실을 확정할 수 없습니다. 스튜디오와 회의실이 각각 32 ㎡로 닫혀 있어도 총면적은 미산정이며 저장이 차단됩니다.
+
+간격을 0 mm로 바꾸고 폭 1,000 mm인 남측 출입문을 옮겨 보세요. 시작점 11,000 mm에서는 문 끝이 벽 끝 12,000 mm와 일치합니다. 11,001 mm에서는 1 mm 벗어나 `DG_ARCH_OPENING_OUTSIDE_HOST`로 차단됩니다. 이때 외벽은 닫혀 있어 총면적은 96 ㎡입니다.
+
+- **합성 예시**는 [스튜디오 평면](fixtures/examples/architecture_studio.json)에 [300 mm 개방 예제](fixtures/examples/architecture_open_300mm.json)의 북벽 끝점 변경만 적용했습니다. 폐합 허용값 1 mm는 예제의 계약 조건이며 건축 법규와 무관합니다.
+- **계산 근거**는 [원본 검증기](src/datumguard/architecture_verifier.py)의 `_within_wall_tolerance`, `_loose_ends`, `_closure_links`, `_wall_regions`, `_constraint_violations`입니다. [실험 코드](visual/logic.js)는 LINE 15개를 담은 최소 DXF 문자열을 다시 읽어 좌표를 측정합니다. 허용 범위 안의 틈은 면적 계산에서만 연결하고 저장 좌표를 유지합니다.
+- **범위와 한계**는 이 직사각형 외벽과 고정 내벽, 북서쪽 끝점 한 쌍과 남측 출입문 범위 검사입니다. 원본의 일반 다각형 분할(`polygonize`)과 전체 계약 검증은 생략했습니다. 저장 파일은 중심선·개구부 구간·기둥 윤곽을 담은 시각화용 최소 DXF로, 공식 검증 번들에 필요한 증빙은 없습니다.
+- **R12 DXF를 가져올 때 단위를 mm로 지정하세요.** 이 파일은 AC1009 형식입니다. 단위는 그룹 코드 999 주석에만 적혀 있습니다. 56개 조합의 파일을 ezdxf 1.4.4로 다시 읽어 파일마다 LINE 15개의 양 끝점을 확인했습니다. `audit()`에서 오류와 자동 수정은 모두 0건이었습니다. AutoCAD에서는 열어 보지 않았습니다.
+- **원본 Python 대조**는 제작 시 1회 수행했고 R12 변경 후 다시 확인했습니다. 이 대조는 `visual/check.mjs`에 포함되지 않습니다. 간격 8종과 문 위치 7종을 조합한 56건에서 통과 여부, 총면적, 실별 면적, 위반 코드가 모두 일치했습니다. PDF 의존성 pydyf가 없어 메모리에서 PDF 모듈 가져오기만 제외했습니다.
+- **대조 방법**으로 [JS 검사](visual/check.mjs)의 각 조합을 스튜디오 예제의 `wall-north.end[0]`과 `door-entry.offset`에 적용했습니다. `compute_architecture_hash`로 계약 해시를 구한 뒤 [`generate_architecture_dxf`](src/datumguard/architecture_artifacts.py)로 원본 형식의 DXF를 만들고 `verify_architecture_dxf`의 결과를 JS 판정과 비교했습니다.
+- **검사**는 이 폴더에서 `node visual/check.mjs`, 작업실 루트에서 `node verify.mjs`를 실행하세요.
+
+---
+
 **[Try a 300 mm wall gap in your browser →](https://datumguard-tjwnsdhfz.vercel.app/try/en)** · [벽이 끊긴 평면도 검사하기](https://datumguard-tjwnsdhfz.vercel.app/try) · [MCP quickstart](docs/quality/agent-workflow-2026-12-18.md) · [Glama](https://glama.ai/mcp/servers/tjwnsdhfz/datumguard)
 
 **[Check your own DXF units locally](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)** · [내 DXF 단위 확인하기](https://datumguard-tjwnsdhfz.vercel.app/dxf-units.html)

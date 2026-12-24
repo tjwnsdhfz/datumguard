@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="678" viewBox="0 0 880 678" role="img" aria-label="현재안 북벽 (300, 8000), 서벽 (0, 8000), 간격 300 mm. 총면적 미산정. 기준안 96 ㎡." font-family="Pretendard,sans-serif">
+    <title>현재안 북벽 (300, 8000), 서벽 (0, 8000), 간격 300 mm. 총면적 미산정. 기준안 96 ㎡.</title>
+    <defs>
+      <pattern id="unresolved" width="12" height="12" patternUnits="userSpaceOnUse">
+        <path d="M0 12L12 0" fill="none" stroke="#f3c7b6" stroke-width="1" stroke-dasharray="none"/>
+      </pattern>
+      <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+        <path d="M0 20V0H20" fill="none" stroke="#e2e8e9" stroke-width="1" stroke-dasharray="none"/>
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="#fbfcfa"/>
+    <text x="26" y="43" font-size="26" fill="#203240" font-weight="750" text-anchor="start">DatumGuard   /   12 × 8 m 외벽 폐합 실험</text><text x="854" y="43" font-size="24" fill="#b5361d" font-weight="750" text-anchor="end">내보내기 차단</text>
+    <g transform="translate(0 64)">
+      <rect width="880" height="550" fill="url(#grid)"/>
+      <text x="26" y="42" font-size="22" fill="#203240" font-weight="750" text-anchor="start">현재안  ·  300 mm</text>
+      <text x="559" y="42" font-size="22" fill="#b5361d" font-weight="750" text-anchor="end">총면적 미산정</text>
+      <g transform="translate(-10 0)">
+      <g transform="translate(76 112)"><rect width="480" height="320" fill="#f1f5f5"/>
+      <rect width="160" height="320" fill="#ffede4"/><rect width="160" height="320" fill="url(#unresolved)"/><path d="M0,320L480,320" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M480,320L480,0" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M480,0L12,0" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M0,0L0,320" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M160,320L160,0" fill="none" stroke="#203240" stroke-width="4" stroke-dasharray="none"/><path d="M160,160L480,160" fill="none" stroke="#203240" stroke-width="4" stroke-dasharray="none"/><g transform="translate(48 320) rotate(0)">
+        <rect x="0" y="-4.2" width="40" height="8.4" fill="white"/><path d="M0 0V-40" fill="none" stroke="#203240" stroke-width="2.5" stroke-dasharray="none"/><path d="M0 -40A40 40 0 0 1 40 0" fill="none" stroke="#203240" stroke-width="1.4" stroke-dasharray="none"/><path d="M0 0H40" fill="none" stroke="#203240" stroke-width="1" stroke-dasharray="4 3"/></g><g transform="translate(160 264) rotate(-90)">
+        <rect x="0" y="-2.2" width="36" height="4.4" fill="white"/><path d="M0 0V-36" fill="none" stroke="#203240" stroke-width="2.5" stroke-dasharray="none"/><path d="M0 -36A36 36 0 0 1 36 0" fill="none" stroke="#203240" stroke-width="1.4" stroke-dasharray="none"/><path d="M0 0H36" fill="none" stroke="#203240" stroke-width="1" stroke-dasharray="4 3"/></g><g transform="translate(252 160) rotate(0)">
+        <rect x="0" y="-2.2" width="36" height="4.4" fill="white"/><path d="M0 0V-36" fill="none" stroke="#203240" stroke-width="2.5" stroke-dasharray="none"/><path d="M0 -36A36 36 0 0 1 36 0" fill="none" stroke="#203240" stroke-width="1.4" stroke-dasharray="none"/><path d="M0 0H36" fill="none" stroke="#203240" stroke-width="1" stroke-dasharray="4 3"/></g><g transform="translate(368 0) rotate(180)">
+        <rect x="0" y="-4.2" width="72" height="8.4" fill="white"/><path d="M0 -3H72V3H0ZM0 0H72" fill="none" stroke="#1679a2" stroke-width="1.7" stroke-dasharray="none"/></g><g transform="translate(480 132) rotate(-90)">
+        <rect x="0" y="-4.2" width="72" height="8.4" fill="white"/><path d="M0 -3H72V3H0ZM0 0H72" fill="none" stroke="#1679a2" stroke-width="1.7" stroke-dasharray="none"/></g><polygon points="152,168 168,168 168,152 152,152" fill="#203240" stroke="white" stroke-width="1"/><text x="80" y="155" font-size="19" fill="#b5361d" font-weight="700" text-anchor="middle">출입·서비스실</text><text x="80" y="181" font-size="17" fill="#b5361d" font-weight="500" text-anchor="middle">미해결</text><text x="320" y="235" font-size="19" fill="#203240" font-weight="700" text-anchor="middle">스튜디오</text><text x="320" y="261" font-size="17" fill="#506573" font-weight="500" text-anchor="middle">32 ㎡</text><text x="320" y="75" font-size="19" fill="#203240" font-weight="700" text-anchor="middle">회의실</text><text x="320" y="101" font-size="17" fill="#506573" font-weight="500" text-anchor="middle">32 ㎡</text><path d="M68 323L68 337" fill="none" stroke="#506573" stroke-width="1.5" stroke-dasharray="none"/><text x="68" y="358" font-size="16" fill="#506573" font-weight="700" text-anchor="middle">출입문 1,000</text></g>
+      <path d="M82 112V73H608" fill="none" stroke="#b5361d" stroke-width="2" stroke-dasharray="5 4"/>
+      <circle cx="82" cy="112" r="27" fill="none" stroke="#b5361d" stroke-width="3"/>
+      <circle cx="76" cy="112" r="4" fill="#b5361d" stroke="none" stroke-width="1"/><circle cx="88" cy="112" r="4" fill="#b5361d" stroke="none" stroke-width="1"/>
+      <path d="M76 446V506M556 446V506M76 496H556M70 502L82 490M550 502L562 490" fill="none" stroke="#506573" stroke-width="1.3" stroke-dasharray="none"/>
+      <rect x="257" y="478" width="118" height="35" fill="#fbfcfa"/>
+      <text x="316" y="503" font-size="19" fill="#203240" font-weight="600" text-anchor="middle">12,000</text>
+      <path d="M30 112H52M30 432H61M40 112V432M34 118L46 106M34 438L46 426" fill="none" stroke="#506573" stroke-width="1.3" stroke-dasharray="none"/>
+      <g transform="translate(40 272) rotate(-90)">
+        <rect x="-48" y="-16" width="96" height="32" fill="#fbfcfa"/>
+        <text x="0" y="7" font-size="19" fill="#203240" font-weight="600" text-anchor="middle">8,000</text>
+      </g>
+      </g>
+      <g transform="translate(598 22)"><rect width="260" height="247" fill="#fbfcfa" stroke="#c5d0d3"/>
+      <text x="16" y="31" font-size="18" fill="#203240" font-weight="700" text-anchor="start">북서 모서리 확대</text>
+      <text x="243" y="31" font-size="15" fill="#506573" font-weight="500" text-anchor="end">중심선</text>
+      <path d="M0 47H260" fill="none" stroke="#d8dfe1" stroke-width="1" stroke-dasharray="none"/>
+      <text x="130" y="83" font-size="27" fill="#b5361d" font-weight="750" text-anchor="middle">300 mm</text>
+      <path d="M41 149V109M219 109H247" fill="none" stroke="#203240" stroke-width="5" stroke-dasharray="none"/>
+      <path d="M41 109H219" fill="none" stroke="#b5361d" stroke-width="2.5" stroke-dasharray="5 4"/>
+      <circle cx="41" cy="109" r="6" fill="white" stroke="#b5361d" stroke-width="3"/><circle cx="219" cy="109" r="6" fill="white" stroke="#b5361d" stroke-width="3"/>
+      <text x="143" y="146" font-size="17" fill="#b5361d" font-weight="700" text-anchor="middle">허용값 초과</text>
+      <path d="M16 164H244" fill="none" stroke="#d8dfe1" stroke-width="1" stroke-dasharray="none"/>
+      <text x="16" y="195" font-size="19" fill="#506573" font-weight="500" text-anchor="start">북벽</text><text x="244" y="195" font-size="20" fill="#203240" font-weight="600" text-anchor="end">(300, 8000)</text>
+      <text x="16" y="226" font-size="19" fill="#506573" font-weight="500" text-anchor="start">서벽</text><text x="244" y="226" font-size="20" fill="#203240" font-weight="600" text-anchor="end">(0, 8000)</text></g>
+      <g transform="translate(598 282)">
+        <rect width="260" height="247" fill="#fbfcfa" stroke="#c5d0d3"/>
+        <text x="16" y="32" font-size="18" fill="#203240" font-weight="700" text-anchor="start">기준안  ·  0 mm</text>
+        <text x="244" y="32" font-size="17" fill="#086550" font-weight="700" text-anchor="end">통과</text>
+        <g transform="translate(26 56) scale(.433333)"><rect width="480" height="320" fill="#f1f5f5"/>
+      <rect width="160" height="320" fill="#e8f4ef"/><path d="M0,320L480,320" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M480,320L480,0" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M480,0L0,0" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M0,0L0,320" fill="none" stroke="#203240" stroke-width="8" stroke-dasharray="none"/><path d="M160,320L160,0" fill="none" stroke="#203240" stroke-width="4" stroke-dasharray="none"/><path d="M160,160L480,160" fill="none" stroke="#203240" stroke-width="4" stroke-dasharray="none"/><g transform="translate(48 320) rotate(0)">
+        <rect x="0" y="-4.2" width="40" height="8.4" fill="white"/><path d="M0 0V-40" fill="none" stroke="#203240" stroke-width="2.5" stroke-dasharray="none"/><path d="M0 -40A40 40 0 0 1 40 0" fill="none" stroke="#203240" stroke-width="1.4" stroke-dasharray="none"/><path d="M0 0H40" fill="none" stroke="#203240" stroke-width="1" stroke-dasharray="4 3"/></g><g transform="translate(160 264) rotate(-90)">
+        <rect x="0" y="-2.2" width="36" height="4.4" fill="white"/><path d="M0 0V-36" fill="none" stroke="#203240" stroke-width="2.5" stroke-dasharray="none"/><path d="M0 -36A36 36 0 0 1 36 0" fill="none" stroke="#203240" stroke-width="1.4" stroke-dasharray="none"/><path d="M0 0H36" fill="none" stroke="#203240" stroke-width="1" stroke-dasharray="4 3"/></g><g transform="translate(252 160) rotate(0)">
+        <rect x="0" y="-2.2" width="36" height="4.4" fill="white"/><path d="M0 0V-36" fill="none" stroke="#203240" stroke-width="2.5" stroke-dasharray="none"/><path d="M0 -36A36 36 0 0 1 36 0" fill="none" stroke="#203240" stroke-width="1.4" stroke-dasharray="none"/><path d="M0 0H36" fill="none" stroke="#203240" stroke-width="1" stroke-dasharray="4 3"/></g><g transform="translate(368 0) rotate(180)">
+        <rect x="0" y="-4.2" width="72" height="8.4" fill="white"/><path d="M0 -3H72V3H0ZM0 0H72" fill="none" stroke="#1679a2" stroke-width="1.7" stroke-dasharray="none"/></g><g transform="translate(480 132) rotate(-90)">
+        <rect x="0" y="-4.2" width="72" height="8.4" fill="white"/><path d="M0 -3H72V3H0ZM0 0H72" fill="none" stroke="#1679a2" stroke-width="1.7" stroke-dasharray="none"/></g><polygon points="152,168 168,168 168,152 152,152" fill="#203240" stroke="white" stroke-width="1"/></g>
+        <text x="130" y="228" font-size="19" fill="#086550" font-weight="700" text-anchor="middle">총면적 96 ㎡</text>
+      </g>
+    </g>
+    <text x="26" y="654" font-size="19" fill="#506573" font-weight="500" text-anchor="start">합성 예시   /   허용 간격 1 mm   ·   출입문 시작점 1,200 mm</text><text x="854" y="654" font-size="18" fill="#b5361d" font-weight="700" text-anchor="end">DG_ARCH_EXTERIOR_OPEN</text>
+    </svg>

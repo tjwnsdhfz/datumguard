@@ -1,0 +1,17 @@
+@font-face{font-family:Pretendard;src:url("./fonts/pretendard.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+:root{--lab-blue:#1452cc;--lab-ink:#17212b;--lab-surface:#f3f5f7;--lab-divider:#d8dee5}
+html body,body *,body *::before,body *::after{font-family:Pretendard,sans-serif!important}
+body{font-variant-numeric:tabular-nums;word-break:keep-all;-webkit-font-smoothing:antialiased}
+:where(button,a,select,input,summary){-webkit-tap-highlight-color:transparent}
+body :focus-visible{outline:3px solid var(--lab-blue);outline-offset:4px}
+body input[type=range],body input[type=checkbox],body input[type=radio]{accent-color:var(--lab-blue)}
+body input[type=range]{cursor:pointer}
+body input[type=number],body select{border-radius:8px}
+body button:not(:disabled){cursor:pointer}
+body button[aria-pressed=true]:not([class]){border-color:var(--lab-blue);background:var(--lab-blue);color:#fff}
+body .lab-nav{box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:0 clamp(16px,4vw,64px);min-height:52px;width:100%;background:#fff;color:var(--lab-ink);border-bottom:1px solid var(--lab-divider);font-size:15px;letter-spacing:-.025em}
+.lab-nav a{font-size:14px;color:var(--lab-blue);text-decoration:none;font-weight:600;min-height:44px;display:inline-flex;align-items:center;gap:8px}
+.lab-nav a:hover{text-decoration:underline}
+.lab-nav b{font-weight:700;letter-spacing:-.03em}
+@media(prefers-reduced-motion:no-preference){body button{transition:background-color .16s,border-color .16s,color .16s}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.001ms!important;transition-duration:.001ms!important}}
